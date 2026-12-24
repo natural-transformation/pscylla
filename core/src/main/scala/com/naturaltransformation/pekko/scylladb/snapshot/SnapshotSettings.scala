@@ -9,6 +9,10 @@
  * not affiliated with the Apache Software Foundation.
  */
 
+/*
+ * Copyright (C) 2016-2020 Lightbend Inc. <https://www.lightbend.com>
+ */
+
 package com.naturaltransformation.pekko.scylladb.snapshot
 
 import com.typesafe.config.Config

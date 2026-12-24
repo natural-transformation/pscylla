@@ -9,6 +9,10 @@
  * not affiliated with the Apache Software Foundation.
  */
 
+/*
+ * Copyright (C) since 2016 Lightbend Inc. <https://www.lightbend.com>
+ */
+
 package com.naturaltransformation.pekko.scylladb.session
 
 import java.util.concurrent.{CompletableFuture, CompletionStage}

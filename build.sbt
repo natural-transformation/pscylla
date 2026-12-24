@@ -12,6 +12,21 @@ ThisBuild / version      := "0.1.0-SNAPSHOT"
 ThisBuild / organization := "com.natural-transformation"
 
 val commonSettings = Seq(
+  homepage := Some(uri("https://github.com/natural-transformation/pekko-scylladb")),
+  scmInfo  := Some(
+    ScmInfo(
+      uri("https://github.com/natural-transformation/pekko-scylladb"),
+      "scm:git:https://github.com/natural-transformation/pekko-scylladb.git"
+    )
+  ),
+  developers := List(
+    Developer(
+      "natural-transformation",
+      "Natural Transformation",
+      "zli@natural-transformation.com",
+      uri("https://github.com/natural-transformation")
+    )
+  ),
   licenses := Seq("Apache-2.0" -> uri("http://www.apache.org/licenses/LICENSE-2.0.txt")),
   scalacOptions ++= Seq("-encoding", "UTF-8", "-deprecation", "-feature", "-unchecked", "-release:17"),
   // Every suite has its own ActorSystem, so run the tests in a JVM of their own.
@@ -20,12 +35,24 @@ val commonSettings = Seq(
   Test / testOptions += Tests.Argument(TestFrameworks.ScalaTest, "-oDF")
 )
 
+/** The Apache License, Version 2.0 wants both files in everything that is distributed. */
+val legalFiles = Def.task {
+  val converter = fileConverter.value
+  val root      = (LocalRootProject / baseDirectory).value
+  Seq("LICENSE", "NOTICE").map { name =>
+    (converter.toVirtualFile((root / name).toPath): xsbti.HashedVirtualFileRef) -> s"META-INF/$name"
+  }
+}
+
 lazy val core = project
   .in(file("core"))
   .settings(
     commonSettings,
     name        := "pekko-scylladb",
     description := "Pekko Persistence journal, snapshot store and queries for ScyllaDB",
+    Compile / packageBin / mappings ++= legalFiles.value,
+    Compile / packageSrc / mappings ++= legalFiles.value,
+    Compile / packageDoc / mappings ++= legalFiles.value,
     libraryDependencies ++= Seq(
       "com.scylladb"       % "java-driver-core"        % scyllaDriverVersion,
       "org.apache.pekko"  %% "pekko-cluster-tools"     % pekkoVersion,

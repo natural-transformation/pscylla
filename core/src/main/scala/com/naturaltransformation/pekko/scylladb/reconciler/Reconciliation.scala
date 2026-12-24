@@ -9,6 +9,10 @@
  * not affiliated with the Apache Software Foundation.
  */
 
+/*
+ * Copyright (C) 2016-2020 Lightbend Inc. <https://www.lightbend.com>
+ */
+
 package com.naturaltransformation.pekko.scylladb.reconciler
 
 import java.lang.{Long => JLong}
@@ -204,7 +208,13 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
   def tagsForPersistenceId(persistenceId: String): Future[Set[String]] =
     tagTables.readProgress(persistenceId).map(_.keySet)
 
-  /** Truncate all tables and all metadata so that it can be rebuilt */
+  /**
+   * Truncate all tables and all metadata so that it can be rebuilt
+   *
+   * ScyllaDB waits until other changes of the cluster are done, for example a new table or a new node. This fails when
+   * that takes longer than a minute, but ScyllaDB may still truncate the table later. So do it again until it succeeds,
+   * before anything else is written.
+   */
   def truncateTagView(): Future[Done] = tagTables.truncateAll()
 
   /** Fills the all_persistence_ids table from the messages table. This is slow, because it reads the whole table. */

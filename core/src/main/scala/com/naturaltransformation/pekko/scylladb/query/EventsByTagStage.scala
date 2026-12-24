@@ -9,6 +9,10 @@
  * not affiliated with the Apache Software Foundation.
  */
 
+/*
+ * Copyright (C) 2016-2020 Lightbend Inc. <https://www.lightbend.com>
+ */
+
 package com.naturaltransformation.pekko.scylladb.query
 
 import java.util.UUID
@@ -210,8 +214,8 @@ private[scylladb] final class EventsByTagStage(
           case Some(last) =>
             log.info("[{}] Missing event. Expected sequence nr: {}, actual: {}", tag, last.tagPidSequenceNr + 1, event)
             startSearch(planner.before(event, Some(last), query = fromOffset))
-          case None if event.tagPidSequenceNr == 1 || mayBeFirst => emit(event)
-          case None                                              =>
+          case None if event.tagPidSequenceNr == 1 || planner.mayBeFirst(currentBucket, known) => emit(event)
+          case None                                                                            =>
             // This could either be that the events are before the offset, that the metadata has been dropped or that
             // they are delayed.
             log.debug("[{}] First event of persistence id doesn't have number 1. Looking for others. {}", tag, event)
@@ -223,20 +227,6 @@ private[scylladb] final class EventsByTagStage(
         fromOffset = event.offset
         known = known.updated(event.persistenceId, TagPosition(event.tagPidSequenceNr, event.offset), now())
         push(out, event)
-      }
-
-      /**
-       * Whether the first event that is seen of a persistence id may have another number than 1.
-       *
-       * That is suspicious when the query is in the current time bucket, because the numbers of the events after an
-       * offset have been looked up before the query. In the past any number is fine.
-       */
-      private def mayBeFirst: Boolean = {
-        val withoutScan = settings.newPersistenceIdScanTimeout == Duration.Zero
-        // The first events may have expired. So don't look for them all the time while the query reads old events.
-        if (currentBucket.inPast) withoutScan || start.usingOffset
-        // Without an offset all events are wanted. Number 1 must be there, so look for it at least once.
-        else withoutScan && (start.usingOffset || known.anyForgotten)
       }
 
       private def queryFinished(): Unit = {
@@ -325,6 +315,7 @@ private[scylladb] final class EventsByTagStage(
         // if another back track happens before all the events are delivered
         known = known.updated(finished.positions, now())
         fromOffset = finished.continueFrom
+        planner.searchFinished(finished)
         search = None
         state = Delivering(finished.result)
         log.debug("[{}] Search over. Events ready for delivery: {}", tag, finished.found.size)

@@ -9,6 +9,10 @@
  * not affiliated with the Apache Software Foundation.
  */
 
+/*
+ * Copyright (C) 2016-2020 Lightbend Inc. <https://www.lightbend.com>
+ */
+
 package com.naturaltransformation.pekko.scylladb.journal
 
 import java.lang.{Long => JLong}
@@ -24,6 +28,7 @@ import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
 import com.naturaltransformation.pekko.scylladb.util.WriteTimestamps
 import com.naturaltransformation.pekko.scylladb.{
   EventsByTagSettings,
+  FutureDone,
   PersistenceId,
   Retries,
   SequenceNr,
@@ -155,11 +160,10 @@ private[scylladb] final class TagTables(
 
   /** Caution: this removes all data from all tag related tables. */
   def truncateAll(): Future[Done] =
-    Future
-      .traverse(List(statements.truncateTagViews, statements.truncateTagProgress, statements.truncateTagScanning))(
-        truncate
-      )
-      .map(_ => Done)
+    // One after the other, because ScyllaDB does that too, and gives up when one has waited for too long. The events come
+    // last. If only the rest is gone, a recovery writes them again. The other way around they would be missing.
+    List(statements.truncateTagScanning, statements.truncateTagProgress, statements.truncateTagViews)
+      .foldLeft(FutureDone)((previous, statement) => previous.flatMap(_ => truncate(statement)))
 
   // The whole cluster takes part in this, so it needs much longer than the driver waits for other statements. Let ScyllaDB
   // decide when to give up. That is after a minute by default (truncate_request_timeout_in_ms). Until then the driver must

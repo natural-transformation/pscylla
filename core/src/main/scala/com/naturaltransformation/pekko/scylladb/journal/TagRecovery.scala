@@ -9,6 +9,10 @@
  * not affiliated with the Apache Software Foundation.
  */
 
+/*
+ * Copyright (C) 2016-2020 Lightbend Inc. <https://www.lightbend.com>
+ */
+
 package com.naturaltransformation.pekko.scylladb.journal
 
 import java.util.concurrent.ConcurrentHashMap
@@ -136,22 +140,25 @@ private[scylladb] final class TagRecovery(
       // Read the position first. It is saved after the progress. So the progress that is read here includes everything up to
       // the position, also when the node that had the persistence id before is just saving both.
       scannedTo <- tables.readScanning(persistenceId)
-      progress  <- resetTagWriters(persistenceId)
+      progress  <- resetTagWriters(persistenceId, highest)
       _         <- writeMissing(persistenceId, progress, scannedTo.getOrElse(1L), highest, checkActor = hasActor)
     } yield Done
 
   /** Writes all events that are missing. The persistent actor must not be running. */
   def rebuild(persistenceId: PersistenceId): Future[Done] =
     for {
-      progress <- resetTagWriters(persistenceId)
+      progress <- resetTagWriters(persistenceId, highest = Long.MaxValue)
       _        <- writeMissing(persistenceId, progress, from = 1L, to = Long.MaxValue, checkActor = false)
     } yield Done
 
   /** Lets the tag writers continue where the last event in the database ended. */
-  private def resetTagWriters(persistenceId: PersistenceId): Future[Map[Tag, TagProgress]] =
+  private def resetTagWriters(persistenceId: PersistenceId, highest: SequenceNr): Future[Map[Tag, TagProgress]] =
     for {
-      progress <- tables.readProgress(persistenceId)
-      _        <- setTagProgress(persistenceId, progress)
+      saved <- tables.readProgress(persistenceId)
+      // When ScyllaDB has lost the last events, but not the progress, the persistent actor uses their sequence numbers
+      // again. The tag writers must accept these. The numbers within the tag go on, so that queries don't drop them.
+      progress = saved.map { case (tag, last) => tag -> last.copy(sequenceNr = last.sequenceNr.min(highest)) }
+      _       <- setTagProgress(persistenceId, progress)
     } yield progress
 
   private def setTagProgress(persistenceId: PersistenceId, progress: Map[Tag, TagProgress]): Future[Done] =
