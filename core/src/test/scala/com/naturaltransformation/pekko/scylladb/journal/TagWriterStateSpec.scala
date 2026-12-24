@@ -75,7 +75,6 @@ class TagWriterStateSpec extends TagWriterFixture {
       writer ! ResetPersistenceId(tag, TagProgress("p1", 5, 5))
       sender.receiveN(2) shouldBe List(ActorNotRunning, ResetPersistenceIdComplete)
       firstWrite.success(Done)
-      expectProgress(e11, 11)
 
       val e6 = event("p1", 6)
       writer ! TagWrite(Vector(e6))
@@ -158,9 +157,26 @@ class TagWriterStateSpec extends TagWriterFixture {
       writer ! DropState("p1")
       sender.receiveN(2) shouldBe List(ActorNotRunning, ActorNotRunning)
       firstWrite.success(Done)
-      expectProgress(e1, 1)
       expectNoWrite()
       sender.expectNoMessage(50.millis)
+    }
+  }
+
+  // The persistent actor may already run on another node. The writer of that node has newer progress.
+  "The progress of a persistence id" must {
+
+    "not be saved when it was dropped during the write" in new Setup(defaultSettings.copy(maxBatchSize = 2)) {
+      val firstWrite = storage.eventWrites.hold()
+      val dropped    = event("p1", 1)
+      val other      = event("p2", 1)
+      writer ! TagWrite(Vector(dropped))
+      writer ! TagWrite(Vector(other))
+      expectWrite(dropped -> 1, other -> 1)
+      writer ! DropState("p1")
+      awaitHandled(writer)
+      firstWrite.success(Done)
+      expectProgress(other, 1)
+      expectNoWrite()
     }
   }
 
@@ -191,8 +207,6 @@ class TagWriterStateSpec extends TagWriterFixture {
       writer ! DropState("p1")
       awaitHandled(writer)
       firstWrite.success(Done)
-      // the event has been written, so save that
-      expectProgress(e1, 1)
 
       val e2 = event("p1", 2)
       writer ! TagWrite(Vector(e2))
