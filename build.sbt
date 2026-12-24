@@ -12,11 +12,11 @@ ThisBuild / version      := "0.1.0-SNAPSHOT"
 ThisBuild / organization := "com.natural-transformation"
 
 val commonSettings = Seq(
-  homepage := Some(uri("https://github.com/natural-transformation/pekko-scylladb")),
+  homepage := Some(uri("https://github.com/natural-transformation/pscylla")),
   scmInfo  := Some(
     ScmInfo(
-      uri("https://github.com/natural-transformation/pekko-scylladb"),
-      "scm:git:https://github.com/natural-transformation/pekko-scylladb.git"
+      uri("https://github.com/natural-transformation/pscylla"),
+      "scm:git:https://github.com/natural-transformation/pscylla.git"
     )
   ),
   developers := List(
@@ -48,7 +48,7 @@ lazy val core = project
   .in(file("core"))
   .settings(
     commonSettings,
-    name        := "pekko-scylladb",
+    name        := "pscylla",
     description := "Journal, snapshot store and queries for Apache Pekko Persistence on ScyllaDB",
     Compile / packageBin / mappings ++= legalFiles.value,
     Compile / packageSrc / mappings ++= legalFiles.value,
@@ -74,7 +74,7 @@ lazy val integrationTests = project
   .dependsOn(core % "compile->compile;test->test")
   .settings(
     commonSettings,
-    name           := "pekko-scylladb-integration-tests",
+    name           := "pscylla-integration-tests",
     publish / skip := true,
     // Most of the time is spent waiting for timers. So run some suites at the same time in one JVM, on one server.
     Test / testForkedParallel    := true,
@@ -92,4 +92,4 @@ lazy val integrationTests = project
 lazy val root = project
   .in(file("."))
   .aggregate(core, integrationTests)
-  .settings(name := "pekko-scylladb-root", publish / skip := true)
+  .settings(name := "pscylla-root", publish / skip := true)

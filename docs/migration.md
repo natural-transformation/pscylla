@@ -5,11 +5,11 @@ way events are spread over partitions, are the same. Only the position in `tag_s
 
 ## Steps
 
-1. Replace the dependency `pekko-persistence-cassandra` with `pekko-scylladb`. Remove other dependencies on the Cassandra
+1. Replace the dependency `pekko-persistence-cassandra` with `pscylla`. Remove other dependencies on the Cassandra
    driver too (`org.apache.cassandra:java-driver-core`), because the ScyllaDB driver has classes with the same names.
 2. Rename the configuration:
 
-   | Pekko Persistence Cassandra                    | pekko-scylladb                                |
+   | Pekko Persistence Cassandra                    | pscylla                                       |
    | ---------------------------------------------- | --------------------------------------------- |
    | `pekko.persistence.cassandra`                  | `pekko.persistence.scylladb`                  |
    | `pekko-persistence-cassandra-profile`          | `pekko-persistence-scylladb-profile`          |

@@ -1,4 +1,4 @@
--- The keyspaces and tables of pekko-scylladb with its default configuration.
+-- The keyspaces and tables of pscylla with its default configuration.
 -- The tables are those of Apache Pekko Persistence Cassandra, with options for ScyllaDB. See NOTICE.
 --
 -- This file has the statements of ScyllaSchema. Use that class to get them for your own configuration.

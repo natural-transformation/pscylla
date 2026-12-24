@@ -52,11 +52,11 @@
         };
 
         # The library, in the layout of a local Ivy repository.
-        packages.default = sbtixLib.buildSbtLibrary (sbtBuild // { name = "pekko-scylladb"; });
+        packages.default = sbtixLib.buildSbtLibrary (sbtBuild // { name = "pscylla"; });
 
         # The integration tests need a ScyllaDB, so they can't run in the Nix sandbox.
         checks.unit-tests = sbtixLib.buildSbtProject (sbtBuild // {
-          name = "pekko-scylladb-unit-tests";
+          name = "pscylla-unit-tests";
           # sbt talks to the JVM of the tests over a local port, and some tests open one. The sandbox of macOS forbids that.
           __darwinAllowLocalNetworking = true;
           installPhase = ''

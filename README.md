@@ -1,4 +1,4 @@
-# pekko-scylladb
+# pscylla
 
 [Apache Pekko Persistence](https://pekko.apache.org/docs/pekko/current/persistence.html) for
 [ScyllaDB](https://www.scylladb.com/): journal, snapshot store, queries, and tools to clean up and repair.
@@ -24,7 +24,7 @@ of ScyllaDB, Inc.
 Add the dependency. It is not published yet, so run `sbt core/publishLocal` first.
 
 ```scala
-libraryDependencies += "com.natural-transformation" %% "pekko-scylladb" % "0.1.0-SNAPSHOT"
+libraryDependencies += "com.natural-transformation" %% "pscylla" % "0.1.0-SNAPSHOT"
 ```
 
 Configure the plugins and the driver in `application.conf`:
@@ -144,7 +144,7 @@ With a second plugin in the same application, give the tools its path: `new Clea
 
 ```hocon
 pekko.management.health-checks.readiness-checks {
-  scylladb = "com.naturaltransformation.pekko.scylladb.healthcheck.ScyllaHealthCheck"
+  scylladb = "com.naturaltransformation.pscylla.healthcheck.ScyllaHealthCheck"
 }
 ```
 

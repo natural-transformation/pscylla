@@ -6,7 +6,7 @@ page lists what is different, and why.
 
 ## Other defaults
 
-| Setting                                | Pekko Persistence Cassandra    | pekko-scylladb                                      |
+| Setting                                | Pekko Persistence Cassandra    | pscylla                                             |
 | -------------------------------------- | ------------------------------ | --------------------------------------------------- |
 | Driver                                 | Apache Cassandra Java driver   | ScyllaDB Java driver, which is aware of shards      |
 | `replication-strategy`                 | `SimpleStrategy`               | `NetworkTopologyStrategy`, which works with tablets |
