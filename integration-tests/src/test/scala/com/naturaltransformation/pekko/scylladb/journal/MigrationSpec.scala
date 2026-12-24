@@ -58,8 +58,9 @@ class MigrationSpec
 
   /** Executes the statements that the guide has for the time between the two plugins, in the keyspace of this suite. */
   private def followTheGuide(): Unit =
-    Files.readString(guide).linesIterator.map(_.trim).filter(_.matches("(TRUNCATE|DELETE|UPDATE) .*;")).foreach { statement =>
-      cql(statement.stripSuffix(";").replace("pekko.", s"$keyspace."))
+    Files.readString(guide).linesIterator.map(_.trim).filter(_.matches("(TRUNCATE|DELETE|UPDATE) .*;")).foreach {
+      statement =>
+        cql(statement.stripSuffix(";").replace("pekko.", s"$keyspace."))
     }
 
   /** The old plugin has stored five events. It has written the tags of the first three, and saved the position 5. */

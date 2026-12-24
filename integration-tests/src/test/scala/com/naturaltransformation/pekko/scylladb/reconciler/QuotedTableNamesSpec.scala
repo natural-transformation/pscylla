@@ -19,13 +19,15 @@ package com.naturaltransformation.pekko.scylladb.reconciler
 import com.naturaltransformation.pekko.scylladb.{ScyllaSpec, StoredRows}
 
 /** Names in quotes can have capitals. All tools must use them as they are configured. */
-class QuotedTableNamesSpec extends ScyllaSpec("""
+class QuotedTableNamesSpec
+    extends ScyllaSpec("""
       pekko.persistence.scylladb {
         journal { table = "\"Events\"", metadata-table = "\"Meta\"", all-persistence-ids-table = "\"Ids\"" }
         events-by-tag { table = "\"byTag\"", scanning-flush-interval = 1h }
         snapshot.table = "\"States\""
       }
-    """) with StoredRows {
+    """)
+    with StoredRows {
 
   "The tools" must {
     "work with table names in quotes" in {

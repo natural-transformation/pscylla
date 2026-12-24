@@ -216,8 +216,8 @@ class DeleteDuringRecoverySpec extends DeleteRaces("pekko.persistence.scylladb.j
       val once            = new AtomicBoolean
       withRule {
         // The recovery reads the events 1 to 3 in the first partition. It gets them when 1 to 4 have been deleted.
-        case (cql, _) if isReplay(cql) && once.compareAndSet(false, true) => tell(read).andThen(answerAfter(deleted))
-        case (cql, _) if isMark(cql)                                      => sendAfter(read)
+        case (cql, _) if isReplay(cql) && once.compareAndSet(false, true)                      => tell(read).andThen(answerAfter(deleted))
+        case (cql, _) if isMark(cql)                                                           => sendAfter(read)
         case (cql, statement: BoundStatement) if isRowDelete(cql) && statement.getLong(1) == 1 => tell(deleted)
       } {
         deleteAndStop(first, 4)
