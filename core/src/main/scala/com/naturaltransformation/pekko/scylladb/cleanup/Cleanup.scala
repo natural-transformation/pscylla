@@ -180,7 +180,7 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
   /** Delete all events related to one single `persistenceId`. Snapshots are not deleted. */
   def deleteAllEvents(persistenceId: String, neverUsePersistenceIdAgain: Boolean): Future[Done] =
     run(s"delete all events of [$persistenceId], never use it again [$neverUsePersistenceIdAgain]") {
-      events.deleteExisting(persistenceId, Long.MaxValue).flatMap { _ =>
+      events.deleteAll(persistenceId).flatMap { _ =>
         if (neverUsePersistenceIdAgain) events.forget(persistenceId) else FutureDone
       }
     }

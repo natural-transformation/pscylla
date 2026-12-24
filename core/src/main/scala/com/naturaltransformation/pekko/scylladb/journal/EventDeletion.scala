@@ -66,6 +66,20 @@ private[scylladb] final class EventDeletion(
       } yield ()
     }
 
+  /**
+   * Deletes all events, also the rows of events that are already marked as deleted. An earlier attempt might have failed
+   * after it had marked them.
+   */
+  def deleteAll(persistenceId: String): Future[Unit] =
+    ifSupported {
+      for {
+        deletedTo <- sequenceNrs.deletedTo(persistenceId)
+        highest   <- sequenceNrs.highest(persistenceId, deletedTo)
+        _         <- markDeleted(persistenceId, deletedTo, highest)
+        _         <- deleteRows(persistenceId, deletedTo = 0L, highest)
+      } yield ()
+    }
+
   /** Removes what is left of a persistence id after its events have been deleted. It must not be used again. */
   def forget(persistenceId: String): Future[Done] = {
     def delete(statement: String): Future[Done] =
