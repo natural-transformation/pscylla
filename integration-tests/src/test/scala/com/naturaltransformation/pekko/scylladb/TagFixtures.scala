@@ -16,6 +16,8 @@
 
 package com.naturaltransformation.pekko.scylladb
 
+import java.time.format.DateTimeFormatter
+import java.time.{LocalDateTime, ZoneOffset}
 import java.util.UUID
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -25,10 +27,11 @@ import com.datastax.oss.driver.api.core.uuid.Uuids
 import com.naturaltransformation.pekko.scylladb.journal._
 import com.naturaltransformation.pekko.scylladb.query.TagViewRow
 
-import org.apache.pekko.actor.ActorRef
+import org.apache.pekko.actor.{ActorRef, ActorSystem}
 import org.apache.pekko.persistence.PersistentRepr
 import org.apache.pekko.persistence.journal.Tagged
 import org.apache.pekko.persistence.query.{EventEnvelope, NoOffset, Offset}
+import org.apache.pekko.stream.Materializer
 import org.apache.pekko.stream.scaladsl.{Sink, Source}
 import org.apache.pekko.stream.testkit.TestSubscriber
 import org.apache.pekko.stream.testkit.scaladsl.TestSink
@@ -44,6 +47,15 @@ object TagFixtures {
       back-track.period = max
     }
   """
+
+  /** Queries without offset start this long ago. */
+  def startingFrom(hoursAgo: Int): String = {
+    val start = LocalDateTime.now(ZoneOffset.UTC).minusHours(hoursAgo.toLong)
+    val time  = DateTimeFormatter.ofPattern("yyyyMMdd'T'HH:mm").format(start)
+    s"""
+    pekko.persistence.scylladb.events-by-tag.first-time-bucket = "$time"
+    """
+  }
 }
 
 /**
@@ -76,6 +88,12 @@ trait TagFixtures { this: ScyllaSpec =>
   /** An offset with the given time, as a node would create it. Use every millisecond only once. */
   def offsetAt(unixTime: Long): UUID =
     new UUID(Uuids.startOf(unixTime).getMostSignificantBits, Uuids.timeBased().getLeastSignificantBits)
+
+  /** A time about ten seconds ago. The ten seconds after it are in one time bucket. */
+  def recently: Long = {
+    val start = System.currentTimeMillis() - 10000
+    math.min(start, TimeBucket(start, bucketSize).next().key - 10000)
+  }
 
   /** The text that [[newEvent]] uses as event. */
   def textOf(pid: String, sequenceNr: Long): String = s"$pid/$sequenceNr"
@@ -167,8 +185,8 @@ trait TagFixtures { this: ScyllaSpec =>
     queries.currentEventsByTag(tag, offset).runWith(Sink.seq).futureValue
 
   /** Runs a query during the test, and stops it afterwards. */
-  def withProbe[E, T](source: Source[E, Any])(test: TestSubscriber.Probe[E] => T): T = {
-    val probe = source.runWith(TestSink[E]())
+  def withProbe[E, T](source: Source[E, Any], in: ActorSystem = system)(test: TestSubscriber.Probe[E] => T): T = {
+    val probe = source.runWith(TestSink[E]()(in))(Materializer.matFromSystem(in))
     try test(probe)
     finally probe.cancel()
   }

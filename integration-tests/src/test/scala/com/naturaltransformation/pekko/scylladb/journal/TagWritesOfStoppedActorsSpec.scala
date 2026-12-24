@@ -40,8 +40,8 @@ object TagWritesOfStoppedActorsSpec {
 }
 
 /**
- * A persistent actor can stop at any moment, also when the journal is still writing its events and tags. The next one with
- * the same persistence id must go on with the right numbers.
+ * A persistent actor can stop at any moment, also when the journal is still writing its events and tags. The next one
+ * with the same persistence id must go on with the right numbers.
  */
 class TagWritesOfStoppedActorsSpec extends ScyllaSpec(TagFixtures.Patient) with TagFixtures {
   import TagWritesOfStoppedActorsSpec._
