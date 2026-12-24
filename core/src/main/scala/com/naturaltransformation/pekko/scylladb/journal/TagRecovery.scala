@@ -18,13 +18,32 @@ import com.naturaltransformation.pekko.scylladb.journal.TagWriters._
 import com.naturaltransformation.pekko.scylladb.query.PersistenceIdEvents
 import com.naturaltransformation.pekko.scylladb.{FutureDone, PersistenceId, SequenceNr, Tag}
 
-import org.apache.pekko.Done
 import org.apache.pekko.actor.{ActorRef, ActorSystem}
 import org.apache.pekko.event.Logging
 import org.apache.pekko.pattern.ask
 import org.apache.pekko.stream.Materializer
-import org.apache.pekko.stream.scaladsl.Sink
+import org.apache.pekko.stream.scaladsl.{Flow, Sink}
 import org.apache.pekko.util.Timeout
+import org.apache.pekko.{Done, NotUsed}
+
+/** INTERNAL API */
+private[scylladb] object TagRecovery {
+
+  /**
+   * Keeps only the last one of several events with the same sequence number.
+   *
+   * The others are writes that have failed for the persistent actor, but arrived later. The replay filter of Pekko drops
+   * them during a recovery, so they must not become events of a tag either. And the tag writers can't handle two events
+   * with the same sequence number. The journal would stop.
+   */
+  val lastOfSameSequenceNr: Flow[Serialized, Serialized, NotUsed] =
+    Flow[Serialized]
+      .statefulMap(() => Option.empty[Serialized])(
+        { case (previous, event) => (Some(event), previous.filter(_.sequenceNr != event.sequenceNr)) },
+        last => Some(last)
+      )
+      .collect { case Some(event) => event }
+}
 
 /**
  * INTERNAL API: finds the events that are missing in the tag_views table, and writes them.
@@ -107,6 +126,7 @@ private[scylladb] final class TagRecovery(
       )
       events
         .current(persistenceId, from, to)(row => Future.successful(serialization.raw(row)))
+        .via(TagRecovery.lastOfSameSequenceNr)
         .grouped(eventsAtATime)
         .mapAsync(1) { group =>
           for {

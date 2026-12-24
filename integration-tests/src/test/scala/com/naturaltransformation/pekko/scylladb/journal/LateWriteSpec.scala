@@ -18,6 +18,8 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import com.naturaltransformation.pekko.scylladb.ScyllaSpec
 
+import org.apache.pekko.persistence.journal.Tagged
+
 /**
  * A write can arrive long after it has failed for the persistent actor, for example when a node of ScyllaDB hangs and
  * goes on later. By then the persistent actor has started again, and has used the sequence number for another event.
@@ -58,6 +60,17 @@ class LateWriteSpec
 
   private def events(from: Int, to: Int): Seq[String] = (from to to).map(n => s"e-$n")
 
+  /** Forgets that the events of a persistence id have been written for the tag. The next recovery writes them again. */
+  private def forgetTagWrites(pid: String, tag: String): Unit = {
+    cql(s"DELETE FROM $keyspace.tag_write_progress WHERE persistence_id = '$pid'")
+    cql(s"DELETE FROM $keyspace.tag_scanning WHERE persistence_id = '$pid'")
+    cql(s"SELECT DISTINCT tag_name, timebucket FROM $keyspace.tag_views")
+      .filter(_.getString("tag_name") == tag)
+      .foreach { row =>
+        cql(s"DELETE FROM $keyspace.tag_views WHERE tag_name = '$tag' AND timebucket = ${row.getLong("timebucket")}")
+      }
+  }
+
   "A write that arrives late" must {
 
     "not replace the last event" in {
@@ -78,6 +91,21 @@ class LateWriteSpec
     "not replace the last event of a batch" in {
       val pid = writeWithLateEvent(before = events(1, 9) :+ "late", after = events(10, 25))
       recover(pid).events shouldBe events(1, 25)
+    }
+
+    "not get into the events of a tag when the recovery writes the missing ones" in {
+      val tag                                 = newTag()
+      def tagged(names: String*): Seq[Tagged] = names.map(Tagged(_, Set(tag)))
+
+      val atTheEnd = writeWithLateEvent(before = tagged("a", "late"), after = tagged("b"))
+      forgetTagWrites(atTheEnd, tag)
+      recover(atTheEnd).events shouldBe List("a", "b")
+      eventually(currentEventsOfTag(tag) shouldBe List("a", "b"))
+
+      val before = writeWithLateEvent(before = tagged("c", "late"), after = tagged("d", "e"))
+      forgetTagWrites(before, tag)
+      recover(before).events shouldBe List("c", "d", "e")
+      eventually(currentEventsOfTag(tag) shouldBe List("c", "d", "e"))
     }
   }
 }
