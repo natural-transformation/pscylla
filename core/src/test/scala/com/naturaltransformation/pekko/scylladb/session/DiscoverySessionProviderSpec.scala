@@ -102,5 +102,10 @@ class DiscoverySessionProviderSpec
         case other => fail(other)
       }
     }
+
+    "not be those of the local host when the service has no addresses" in {
+      // That is what the driver does without contact points. It could be a wrong database.
+      failure("nobody").getMessage should include("[nobody]")
+    }
   }
 }
