@@ -103,6 +103,19 @@ class CleanupTaggedEventsSpec
       stored(pid) shouldBe Map.empty
     }
 
+    "also delete what was written before the optional features were switched off" in {
+      val pid             = newEntity(newTag(), newTag())
+      val withoutFeatures = newSystem("""
+        pekko.persistence.scylladb {
+          events-by-tag.enabled = off
+          journal.support-all-persistence-ids = off
+        }
+      """)
+      try newCleanup(in = withoutFeatures).deleteAll(pid, neverUsePersistenceIdAgain = true).futureValue
+      finally shutdown(withoutFeatures)
+      stored(pid) shouldBe Map.empty
+    }
+
     "keep what is needed to go on with the next sequence number" in {
       val (tag1, tag2) = (newTag(), newTag())
       val pid          = newEntity(tag1, tag2)
