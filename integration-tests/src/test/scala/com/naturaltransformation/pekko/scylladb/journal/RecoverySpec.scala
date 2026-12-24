@@ -71,7 +71,11 @@ class RecoverySpec extends JournalSuite("""
     }
 
     "replay the events that another node has persisted" in {
-      val otherNode = newSystem()
+      // The tables are there already.
+      val otherNode = newSystem("""
+        pekko.persistence.scylladb.journal { keyspace-autocreate = off, tables-autocreate = off }
+        pekko.persistence.scylladb.snapshot { keyspace-autocreate = off, tables-autocreate = off }
+      """)
       try {
         val pid  = persisted(7)
         val away = start(pid, in = otherNode)

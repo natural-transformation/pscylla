@@ -21,6 +21,7 @@ import scala.concurrent.duration._
 import com.naturaltransformation.pekko.scylladb.TestEntity
 
 import org.apache.pekko.actor.ActorRef
+import org.apache.pekko.persistence.SaveSnapshotSuccess
 import org.apache.pekko.persistence.journal.Tagged
 import org.apache.pekko.persistence.query.NoOffset
 import org.apache.pekko.stream.scaladsl.Sink
@@ -66,10 +67,19 @@ class ManyActorsSpec extends JournalSuite("""
       val entities = startAll()
       entities.foreach(_ ! TestEntity.GetState)
       answers(messagesPerActor = 1).distinct shouldBe List(allReplayed(9))
-      entities.foreach(_ ! TestEntity.Persist(List(event(10))))
+      entities.foreach(_ ! TestEntity.PersistAll(List(event(10))))
       answers(messagesPerActor = 1).distinct shouldBe List(TestEntity.Persisted)
+      entities.foreach(_ ! TestEntity.TakeSnapshot)
+      all(answers(messagesPerActor = 1)) shouldBe a[SaveSnapshotSuccess]
       entities.foreach(stop)
-      pids.take(5).foreach(pid => recover(pid) shouldBe allReplayed(10))
+    }
+
+    "recover at the same time from snapshots" in {
+      val entities = startAll()
+      entities.foreach(_ ! TestEntity.GetState)
+      answers(messagesPerActor = 1).distinct shouldBe
+        List(TestEntity.State(events(1 to 10), replayed = 0, lastSequenceNr = 10))
+      entities.foreach(stop)
     }
 
     "all be found by queries, each of them once" in {

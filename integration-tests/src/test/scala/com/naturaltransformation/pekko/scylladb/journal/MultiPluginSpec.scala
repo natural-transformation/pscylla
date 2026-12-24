@@ -26,6 +26,8 @@ import org.apache.pekko.persistence.journal.Tagged
 import org.apache.pekko.persistence.query.{NoOffset, PersistenceQuery}
 import org.apache.pekko.stream.scaladsl.Sink
 
+import org.scalatest.time.{Minutes, Span}
+
 /** Two plugin configurations in one ActorSystem, set up as `reference.conf` explains it. */
 class MultiPluginSpec extends JournalSuite {
 
@@ -63,6 +65,12 @@ class MultiPluginSpec extends JournalSuite {
         .withFallback(ConfigFactory.load())
         .resolve()
     )
+
+  override protected def beforeAll(): Unit = {
+    super.beforeAll()
+    // Creates the tables of the second plugin.
+    queriesOf(second).initialize().futureValue(timeout(Span(5, Minutes)))
+  }
 
   override protected def afterAll(): Unit = {
     super.afterAll()

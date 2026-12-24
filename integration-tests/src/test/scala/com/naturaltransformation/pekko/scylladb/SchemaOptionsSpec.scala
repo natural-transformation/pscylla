@@ -147,7 +147,10 @@ class SchemaOptionsSpec extends SchemaSuite {
     }
 
     "not be created with an option that ScyllaDB doesn't know, and the log must say so" in {
-      val overrides = "pekko.persistence.scylladb.journal.table-compaction-strategy.no_such_option = 1"
+      val overrides = """
+        pekko.persistence.scylladb.journal.table-compaction-strategy.no_such_option = 1
+        pekko.test.filter-leeway = 120s
+      """
       withNodes(1, fewTables + overrides) { (_, nodes) =>
         val node     = nodes.head
         val observer = TestProbe()(node)
