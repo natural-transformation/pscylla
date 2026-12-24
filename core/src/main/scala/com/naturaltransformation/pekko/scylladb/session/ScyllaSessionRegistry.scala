@@ -67,9 +67,13 @@ private[scylladb] final class ScyllaSessionRegistry(system: ExtendedActorSystem)
 
     def connect(): Future[CqlSession] = {
       log.debug("Opening ScyllaDB session [{}]", configPath)
-      val opened = provider.connect().flatMap { session =>
+      // Both functions may also throw. Handle that in the same way as a failed Future.
+      val opened = Future.delegate(provider.connect()).flatMap { session =>
         // A later attempt opens a new session, so don't leak this one.
-        init(session).map(_ => session).recoverWith { case e => session.closeAsync(); Future.failed(e) }
+        Future.delegate(init(session)).map(_ => session).recoverWith { case e =>
+          session.closeAsync()
+          Future.failed(e)
+        }
       }
       opened.failed.foreach(e => log.error(e, "Failed to open ScyllaDB session [{}]", configPath))
       opened

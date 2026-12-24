@@ -47,7 +47,11 @@ object ScyllaSessionRegistrySpec {
 
     def all: List[FakeCqlSession] = drivers.asScala.toList
 
+    /** Opening a connection throws this. */
+    @volatile var broken: Option[Throwable] = None
+
     def open()(implicit ec: ExecutionContext): Future[CqlSession] = {
+      broken.foreach(throw _)
       val driver = new FakeCqlSession()
       drivers.add(driver)
       ready.map(_ => driver.session)
@@ -140,7 +144,8 @@ class ScyllaSessionRegistrySpec
     }
 
     List[(String, CqlSession => Future[Done])](
-      "fails" -> (_ => Future.failed(failure))
+      "fails"  -> (_ => Future.failed(failure)),
+      "throws" -> (_ => throw failure)
     ).foreach { case (what, failingInit) =>
       s"close the connection when the initialization $what, and open a new one next time" in {
         implicit val system: ActorSystem = newSystem()
@@ -159,6 +164,30 @@ class ScyllaSessionRegistrySpec
         Connections(system).all.map(_.timesClosed) shouldBe List(1, 0)
         driver should be theSameInstanceAs Connections(system).all.last.session
       }
+    }
+  }
+
+  "A connection that can't be opened" must {
+
+    "be logged, and be tried again" in {
+      implicit val system: ActorSystem = newSystem()
+      val connections                  = Connections(system)
+      val session                      = ScyllaSessionRegistry(system).sessionFor("first")
+      val unreachable                  = new RuntimeException("no host is available")
+
+      def expectFailure(): Unit =
+        EventFilter[RuntimeException](start = "Failed to open ScyllaDB session [first]", occurrences = 1).intercept {
+          session.underlying().failed.futureValue shouldBe unreachable
+        }
+
+      connections.ready = Future.failed(unreachable)
+      expectFailure()
+      connections.broken = Some(unreachable)
+      expectFailure()
+
+      connections.ready = Future.unit
+      connections.broken = None
+      session.underlying().futureValue should be theSameInstanceAs connections.all.last.session
     }
   }
 
@@ -184,7 +213,7 @@ class ScyllaSessionRegistrySpec
       val ready       = Promise[Done]()
       connections.ready = ready.future
       ScyllaSessionRegistry(system).sessionFor("first").underlying()
-      connections.all.map(_.timesClosed) shouldBe List(0)
+      eventually(connections.all.map(_.timesClosed) shouldBe List(0))
 
       Await.result(system.terminate(), 30.seconds)
       ready.success(Done)
