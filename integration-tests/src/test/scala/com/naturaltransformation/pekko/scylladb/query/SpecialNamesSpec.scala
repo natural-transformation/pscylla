@@ -72,6 +72,18 @@ class SpecialNamesSpec extends ScyllaSpec(TagFixtures.Patient) with TagFixtures 
     }
   }
 
+  "An empty tag" must {
+    "work like any other tag" in {
+      val pid    = newPid()
+      val entity = start(pid)
+      persistTagged(entity, Set(""), "1")
+      stop(entity)
+      persistTagged(start(pid), Set("", "other"), "2")
+      currentEventsOfTag("") shouldBe List("1", "2")
+      currentEventsOfTag("other") shouldBe List("2")
+    }
+  }
+
   "Tags" must {
 
     "be different when only the case, or a space, is different" in {

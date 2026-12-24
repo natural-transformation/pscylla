@@ -301,7 +301,8 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
   protected def createTagWriter(tag: Tag): ActorRef =
     context.actorOf(
       TagWriter.props(settings, storage, tag, self).withDispatcher(context.props.dispatcher),
-      name = URLEncoder.encode(tag, UTF_8)
+      // The prefix is for the empty tag, because an actor needs a name.
+      name = "tag-" + URLEncoder.encode(tag, UTF_8)
     )
 
   private def askTagActor(tag: Tag, message: Any)(implicit timeout: Timeout): Future[Any] =
