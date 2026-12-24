@@ -23,7 +23,7 @@ import com.naturaltransformation.pekko.scylladb.journal.FakeTagStorage._
 import com.naturaltransformation.pekko.scylladb.journal.TagWriters._
 
 import org.apache.pekko.Done
-import org.apache.pekko.actor.ActorRef
+import org.apache.pekko.actor.{ActorIdentity, ActorRef, Identify}
 import org.apache.pekko.testkit.{TestActors, TestProbe}
 
 /**
@@ -63,6 +63,12 @@ class TagWritersScanningSpec extends TagWriterFixture {
       tables.expectMsgType[EventsWrite]
       tables.expectMsgType[ProgressWrite]
       sender.expectMsg(Done)
+    }
+
+    /** Waits until the only tag writer has handled all messages. */
+    def awaitWriter(): Unit = {
+      system.actorSelection(tagWriters.path / "*").tell(Identify("writer"), sender.ref)
+      sender.expectMsgType[ActorIdentity].correlationId shouldBe "writer"
     }
 
     def nextTick(): Unit = timePasses(tick, tagWriters)
@@ -146,6 +152,8 @@ class TagWritersScanningSpec extends TagWriterFixture {
       writeTagged("p1", 1)
       expectLog("Writing tags has failed")
       tables.expectMsgType[EventsWrite]
+      awaitWriter()
+      timePasses(1.second, tagWriters)
       expectWritten() // the second attempt
       nextTick()
       nextTick()
@@ -174,6 +182,19 @@ class TagWritersScanningSpec extends TagWriterFixture {
       nextTick()
       nextTick()
       expectScanning("p1" -> 3)
+    }
+
+    "not include events that were written at the time of that failure" in new ScanningSetup("p1", "p2") {
+      write("p1", 1)
+      write("p2", 1)
+      nextTick()
+      write("p1", 2)
+      // The progress of an earlier event could not be saved, but that takes longer than writing these events.
+      tagWriters ! ProgressNotSaved("p1")
+      nextTick()
+      nextTick()
+      expectScanning("p2" -> 1)
+      expectNoScanning()
     }
 
     "be forgotten when it can't be saved" in new ScanningSetup("p1", "p2") {
