@@ -18,9 +18,11 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import scala.concurrent.{ExecutionContext, Future}
 
+import com.naturaltransformation.pekko.scylladb.journal.FakeJournalTables.partitionsOf
 import com.naturaltransformation.pekko.scylladb.journal.Partitions.partitionNr
 
-import org.scalacheck.Gen
+import org.scalacheck.{Gen, Shrink}
+import org.scalatest.Assertion
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
@@ -29,6 +31,9 @@ class PartitionsSpec extends AnyWordSpec with Matchers with ScalaCheckPropertyCh
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =
     PropertyCheckConfiguration(minSuccessful = 3000)
+
+  // Smaller values are not always valid ones, so don't look for them after a failure.
+  private implicit def noShrink[T]: Shrink[T] = Shrink.shrinkAny
 
   // Nothing here waits, so every future is completed as soon as we have it.
   private implicit val ec: ExecutionContext = ExecutionContext.parasitic
@@ -59,28 +64,30 @@ class PartitionsSpec extends AnyWordSpec with Matchers with ScalaCheckPropertyCh
     }
   }
 
-  /** Stores writes as the journal does: all events of a write go to the partition of the last one. */
-  private def store(sizes: List[Int], partitionSize: Long): Vector[Long] =
-    sizes.foldLeft(Vector.empty[Long]) { (stored, size) =>
-      val first = stored.size + 1L
-      // The journal refuses writes that touch a third partition. So make those smaller.
-      val endOfNextPartition = (partitionNr(first, partitionSize) + 2) * partitionSize
-      val last               = math.min(first + size - 1, endOfNextPartition)
-      stored ++ Vector.fill((last - first + 1).toInt)(partitionNr(last, partitionSize))
-    }
-
   /** Any sequence number that has been used, or 0. The first and the last one are more interesting than others. */
   private def used(highest: Long): Gen[Long] = Gen.oneOf(Gen.const(0L), Gen.const(highest), Gen.choose(0L, highest))
 
-  /** @param maxWrite the size of the largest write for a partition size */
-  private def searches(maxWrite: Int => Int): Gen[Search] = for {
-    partitionSize <- Gen.choose(1, 6)
-    count         <- Gen.choose(0, 12)
-    sizes         <- Gen.listOfN(count, Gen.choose(1, maxWrite(partitionSize)))
-    partitions     = store(sizes, partitionSize)
-    deletedTo     <- used(partitions.size)
-    from          <- used(partitions.size)
-  } yield Search(partitionSize, partitions, deletedTo, math.max(from, deletedTo))
+  /**
+   * Runs a test with many searches.
+   *
+   * It only generates plain values. ScalaTest ends the whole test run when it can't serialize those of a failed test.
+   *
+   * @param maxWrite the size of the largest write for a partition size
+   */
+  private def forAllSearches(maxWrite: Int => Int)(test: Search => Assertion): Assertion = {
+    val scenarios = for {
+      partitionSize <- Gen.choose(1, 6)
+      count         <- Gen.choose(0, 12)
+      sizes         <- Gen.listOfN(count, Gen.choose(1, maxWrite(partitionSize)))
+      highest        = partitionsOf(sizes, partitionSize).size
+      deletedTo     <- used(highest)
+      from          <- used(highest)
+    } yield (partitionSize, sizes, deletedTo, from)
+
+    forAll(scenarios) { case (partitionSize, sizes, deletedTo, from) =>
+      test(Search(partitionSize, partitionsOf(sizes, partitionSize), deletedTo, math.max(from, deletedTo)))
+    }
+  }
 
   "The partition of a sequence number" must {
     "change after every `partitionSize` events" in {
@@ -94,13 +101,13 @@ class PartitionsSpec extends AnyWordSpec with Matchers with ScalaCheckPropertyCh
     // A write that is larger than a partition leaves an empty partition behind. Only such writes make it necessary to
     // look further than the next partition.
     "be found for all writes that the journal accepts" in {
-      forAll(searches(maxWrite = 2 * _)) { search =>
+      forAllSearches(maxWrite = 2 * _) { search =>
         search.found shouldBe search.highestUsed
       }
     }
 
     "be found without looking at a partition twice, or at more than two after the last one" in {
-      forAll(searches(maxWrite = 2 * _)) { search =>
+      forAllSearches(maxWrite = 2 * _) { search =>
         val first = if (search.from == 0) 0L else partitionNr(search.from, search.partitionSize)
         search.lookups shouldBe (first until first + search.lookups.size)
         search.lookups.last should be <= search.partitions.lastOption.getOrElse(0L) + 2
@@ -108,7 +115,7 @@ class PartitionsSpec extends AnyWordSpec with Matchers with ScalaCheckPropertyCh
     }
 
     "need few lookups when no write is larger than a partition" in {
-      forAll(searches(maxWrite = identity)) { search =>
+      forAllSearches(maxWrite = identity) { search =>
         search.lookups.size should be <= search.partitions.distinct.size + 3
       }
     }
@@ -121,13 +128,13 @@ class PartitionsSpec extends AnyWordSpec with Matchers with ScalaCheckPropertyCh
 
     "be the start of the search when all events have been deleted" in {
       // Events 7 to 10 are one write. They are in partition 3, and partition 2 is empty.
-      val search = Search(partitionSize = 3, store(List(3, 3, 4), 3), deletedTo = 10, from = 10)
+      val search = Search(partitionSize = 3, partitionsOf(List(3, 3, 4), 3), deletedTo = 10, from = 10)
       search.partitions.distinct shouldBe List(0, 1, 3)
       search.found shouldBe 10
     }
 
     "be found after an empty partition that follows deleted events" in {
-      val search = Search(partitionSize = 3, store(List(3, 3, 4), 3), deletedTo = 6, from = 6)
+      val search = Search(partitionSize = 3, partitionsOf(List(3, 3, 4), 3), deletedTo = 6, from = 6)
       search.found shouldBe 10
       search.lookups shouldBe List(1, 2, 3, 4, 5)
     }
