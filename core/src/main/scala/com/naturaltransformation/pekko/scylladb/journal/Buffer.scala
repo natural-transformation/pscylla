@@ -24,8 +24,13 @@ import org.apache.pekko.actor.ActorRef
  * @param ack who to tell when the events have been written. It is None if a write needed to be broken up because
  *            the events were from different time buckets, or if a single write exceeds the batch size. In that
  *            case the later AwaitingWrite contains the ack.
+ * @param awaitProgress whether to tell that only when the progress has been saved too
  */
-private[scylladb] final case class AwaitingWrite(events: Seq[(Serialized, TagPidSequenceNr)], ack: Option[ActorRef]) {
+private[scylladb] final case class AwaitingWrite(
+  events: Seq[(Serialized, TagPidSequenceNr)],
+  ack: Option[ActorRef],
+  awaitProgress: Boolean = false
+) {
   def persistenceId: PersistenceId = events.head._1.persistenceId
   def timeUuid: UUID               = events.head._1.timeUuid
   def timeBucket: TimeBucket       = events.head._1.timeBucket
@@ -94,7 +99,7 @@ private[scylladb] final case class Buffer(
     val (first, rest) = write.events.span(_._1.timeBucket == firstTimeBucket)
     if (rest.nonEmpty) {
       // this write needs broken up as it spans multiple time buckets
-      add(AwaitingWrite(first, None)).add(AwaitingWrite(rest, write.ack))
+      add(AwaitingWrite(first, None)).add(write.copy(rest))
     } else {
       // common case
       val newSize = size + write.events.size
@@ -115,7 +120,7 @@ private[scylladb] final case class Buffer(
         copy(
           size = newSize,
           nextBatch = nextBatch :+ AwaitingWrite(forNextWrite, None),
-          pending = Vector(AwaitingWrite(forPending, write.ack)),
+          pending = Vector(write.copy(forPending)),
           writeRequired = true
         )
       } else {

@@ -13,10 +13,10 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import java.util.UUID
 
-import scala.concurrent.ExecutionContext
 import scala.concurrent.duration._
+import scala.concurrent.{ExecutionContext, Future}
 import scala.util.control.{NonFatal, NoStackTrace}
-import scala.util.{Failure, Success, Try}
+import scala.util.Try
 
 import com.naturaltransformation.pekko.scylladb.{formatOffset, PersistenceId, SequenceNr, Tag, TagPidSequenceNr}
 
@@ -59,8 +59,12 @@ private[scylladb] object TagWriter {
   /**
    * Write events of one persistence id. Answered with `Done` when they have been written, or with `ActorNotRunning`
    * when they have been dropped because the persistent actor has stopped.
+   *
+   * @param awaitProgress whether to answer only when the progress has been saved too. It is a failure if that isn't
+   *                      possible.
    */
-  final case class TagWrite(events: Seq[Serialized]) extends NoSerializationVerificationNeeded
+  final case class TagWrite(events: Seq[Serialized], awaitProgress: Boolean = false)
+      extends NoSerializationVerificationNeeded
 
   /** Reset tag pid sequence numbers to the given [[TagProgress]] and discard any messages for its persistence id. */
   final case class ResetPersistenceId(tag: Tag, progress: TagProgress) extends NoSerializationVerificationNeeded
@@ -178,12 +182,12 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
       if (buffer.nonEmpty) write(buffer, tagPidSequenceNrs, awaitingFlush = List(sender()))
       else sender() ! FlushComplete
 
-    case TagWrite(events) =>
+    case TagWrite(events, awaitProgress) =>
       // checked before any tag pid sequence nrs are assigned so that a rejected write consumes none
       if (bufferFull(buffer)) rejectWrite(buffer, sender())
       else {
         val (newSequenceNrs, numbered) = assignTagPidSequenceNrs(events, tagPidSequenceNrs)
-        flushIfRequired(buffer.add(AwaitingWrite(numbered, Some(sender()))), newSequenceNrs)
+        flushIfRequired(buffer.add(AwaitingWrite(numbered, Some(sender()), awaitProgress)), newSequenceNrs)
       }
 
     case done: TagWriteDone =>
@@ -226,7 +230,7 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
       log.debug("External flush while write in progress. Will flush after write complete")
       become(writeInProgress(buffer, tagPidSequenceNrs, sender() :: awaitingFlush))
 
-    case TagWrite(events) =>
+    case TagWrite(events, awaitProgress) =>
       // checked before any tag pid sequence nrs are assigned so that a rejected write consumes none
       if (bufferFull(buffer)) rejectWrite(buffer, sender())
       else {
@@ -234,17 +238,19 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
         warnIfBufferLarge(buffer)
         // buffer until current query is finished
         // Don't sort until the write has finished
-        val newBuffer = buffer.addPending(AwaitingWrite(numbered, Some(sender())))
+        val newBuffer = buffer.addPending(AwaitingWrite(numbered, Some(sender()), awaitProgress))
         become(writeInProgress(newBuffer, newSequenceNrs, awaitingFlush))
       }
 
     case TagWriteDone(summary) =>
       log.debug("Tag write done: {}", summary)
-      buffer.nextBatch.flatMap(_.ack).foreach(_ ! Done)
       // Not for a persistence id that has been dropped during the write. Its persistent actor may already run on another
       // node, which has saved newer progress. The next recovery finds the events that have been written here.
-      val stillHere = buffer.nextBatch.map(_.persistenceId).toSet
-      saveProgress(summary.filter { case (pid, _) => stillHere(pid) })
+      buffer.nextBatch.groupBy(_.persistenceId).foreach { case (pid, writes) =>
+        val progressSaved = saveProgress(pid, summary(pid))
+        for (write <- writes; replyTo <- write.ack)
+          if (write.awaitProgress) progressSaved.pipeTo(replyTo) else replyTo ! Done
+      }
       val nextBuffer = buffer.writeComplete()
       if (awaitingFlush.nonEmpty && nextBuffer.nonEmpty) {
         log.debug("External flush request, flushing pending events")
@@ -313,25 +319,23 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
   // These writes do not block future writes. We don't read the tag progress again from ScyllaDB
   // until a restart has happened. This is best effort and expect recovery to replay any
   // events that aren't in the tag progress table
-  private def saveProgress(summary: Map[PersistenceId, PidProgress]): Unit =
-    summary.foreach { case (pid, progress) =>
-      storage
-        .writeProgress(tag, TagProgress(pid, progress.seqNrTo, progress.tagPidSequenceNr), progress.offset)
-        .onComplete {
-          case Success(_) =>
-          case Failure(e) =>
-            log.warning(
-              "Tag progress write has failed for pid: {} progress: {} offset: {}. " +
-                "If this is the only ScyllaDB error things will continue to work but if this keeps happening it will " +
-                s"mean slower recovery as tag_views will need to be repaired. Reason: $e",
-              pid,
-              progress,
-              formatOffset(progress.offset)
-            )
-            parent ! TagWriters.TagWriteFailed(e)
-            parent ! TagWriters.ProgressNotSaved(pid)
-        }
+  private def saveProgress(pid: PersistenceId, progress: PidProgress): Future[Done] = {
+    val saved =
+      storage.writeProgress(tag, TagProgress(pid, progress.seqNrTo, progress.tagPidSequenceNr), progress.offset)
+    saved.failed.foreach { e =>
+      log.warning(
+        "Tag progress write has failed for pid: {} progress: {} offset: {}. " +
+          "If this is the only ScyllaDB error things will continue to work but if this keeps happening it will " +
+          s"mean slower recovery as tag_views will need to be repaired. Reason: $e",
+        pid,
+        progress,
+        formatOffset(progress.offset)
+      )
+      parent ! TagWriters.TagWriteFailed(e)
+      parent ! TagWriters.ProgressNotSaved(pid)
     }
+    saved
+  }
 
   /**
    * Answers the writes of a persistence id that are about to be dropped. Without this the journal would wait for them

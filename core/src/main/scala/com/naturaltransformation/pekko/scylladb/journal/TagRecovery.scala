@@ -129,12 +129,16 @@ private[scylladb] final class TagRecovery(
         .via(TagRecovery.lastOfSameSequenceNr)
         .grouped(eventsAtATime)
         .mapAsync(1) { group =>
-          for {
-            _ <- write(persistenceId, group.flatMap(withMissingTags(progress, _)), checkActor)
-            // Save how far we are, so that the next recovery can go on from here if this one takes too long.
-            _ <- if (group.size < eventsAtATime) FutureDone
-                 else tables.writeScanning(persistenceId, group.last.sequenceNr)
-          } yield Done
+          val missing = group.flatMap(withMissingTags(progress, _))
+          if (group.size < eventsAtATime) write(persistenceId, missing, checkActor)
+          else
+            for {
+              // The next recovery doesn't look at these events again. It must know from the progress how many there are,
+              // otherwise new events get the same numbers.
+              _ <- write(persistenceId, missing, checkActor, awaitProgress = true)
+              // Save how far we are, so that the next recovery can go on from here if this one takes too long.
+              _ <- tables.writeScanning(persistenceId, group.last.sequenceNr)
+            } yield Done
         }
         .runWith(Sink.ignore)
     }
@@ -145,11 +149,16 @@ private[scylladb] final class TagRecovery(
     Option.when(missing.nonEmpty)(event.copy(tags = missing))
   }
 
-  private def write(persistenceId: PersistenceId, missing: Seq[Serialized], checkActor: Boolean): Future[Done] =
+  private def write(
+    persistenceId: PersistenceId,
+    missing: Seq[Serialized],
+    checkActor: Boolean,
+    awaitProgress: Boolean = false
+  ): Future[Done] =
     if (missing.isEmpty) FutureDone
     else {
       log.debug("[{}] Writing [{}] events that are missing in tag_views", persistenceId, missing.size)
-      (tagWriters ? WriteEvents(missing, checkActor)).flatMap {
+      (tagWriters ? WriteEvents(missing, checkActor, awaitProgress = awaitProgress)).flatMap {
         case ActorNotRunning =>
           Future.failed(new IllegalStateException(s"Persistent actor [$persistenceId] stopped during recovery"))
         case _ => FutureDone

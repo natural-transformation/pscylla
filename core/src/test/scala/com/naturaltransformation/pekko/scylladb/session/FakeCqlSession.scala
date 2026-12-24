@@ -37,7 +37,8 @@ final case class FakeStatement(cql: String, values: List[Any] = Nil, columns: Ma
 final case class FakeRequest(
   statements: List[FakeStatement],
   profile: Option[String] = None,
-  batch: Option[BatchType] = None
+  batch: Option[BatchType] = None,
+  timestamp: Option[Long] = None
 )
 
 /**
@@ -116,18 +117,22 @@ object FakeCqlSession {
 
   private def preparedStatement(cql: String): PreparedStatement =
     proxy[PreparedStatement](classOf[PreparedStatement]) { case ("bind", List(values: Array[AnyRef])) =>
-      boundStatement(FakeStatement(cql, values.toList), profile = None)
+      boundStatement(FakeRequest(List(FakeStatement(cql, values.toList))))
     }
 
   /** Like the one of the driver this is immutable. A setter returns a new statement. */
-  private def boundStatement(statement: FakeStatement, profile: Option[String]): BoundStatement =
+  private def boundStatement(request: FakeRequest): BoundStatement =
     proxy[BoundStatement](classOf[BoundStatement], classOf[HasRequest]) {
-      case ("request", Nil) => FakeRequest(List(statement), profile)
+      case ("request", Nil) => request
       // A batch looks at these when a statement is added.
-      case ("getConsistencyLevel" | "getSerialConsistencyLevel", Nil)                      => null
-      case ("setExecutionProfileName", List(name: String))                                 => boundStatement(statement, Some(name))
+      case ("getConsistencyLevel" | "getSerialConsistencyLevel", Nil) => null
+      case ("setExecutionProfileName", List(name: String))            => boundStatement(request.copy(profile = Some(name)))
+      case ("setQueryTimestamp", List(time: java.lang.Long))          =>
+        boundStatement(request.copy(timestamp = Some(time.longValue)))
       case (setter, (column: String) :: value :: _) if setter.matches("set[A-Z][A-Za-z]+") =>
-        boundStatement(statement.copy(columns = statement.columns.updated(column, value)), profile)
+        boundStatement(request.copy(statements = request.statements.map { statement =>
+          statement.copy(columns = statement.columns.updated(column, value))
+        }))
     }
 
   /** Implements interfaces with a function that gets the name and the arguments of the called method. */

@@ -21,6 +21,7 @@ import com.datastax.oss.driver.api.core.cql.{BatchStatement, BatchType, BoundSta
 
 import com.naturaltransformation.pekko.scylladb.serialization.PayloadSerialization
 import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
+import com.naturaltransformation.pekko.scylladb.util.WriteTimestamps
 import com.naturaltransformation.pekko.scylladb.{PersistenceId, SequenceNr, Tag, TagPidSequenceNr}
 
 import org.apache.pekko.stream.scaladsl.Source
@@ -65,6 +66,7 @@ private[scylladb] final class TagTables(
   private val selectTagProgress = session.prepareOnce(statements.selectTagProgressForPersistenceId)
   private val selectTagScanning = session.prepareOnce(statements.selectTagScanningForPersistenceId)
   private val deleteTagView     = session.prepareOnce(statements.deleteTagView)
+  private val timestamps        = new WriteTimestamps
 
   /** Prepares the statements of the journal, to be ready for the first write and recovery. */
   def initialize(): Unit =
@@ -77,12 +79,18 @@ private[scylladb] final class TagTables(
       execute(BatchStatement.newInstance(BatchType.UNLOGGED, rows: _*))
     }
 
-  override def writeProgress(tag: Tag, progress: TagProgress, offset: UUID): Future[Done] =
+  override def writeProgress(tag: Tag, progress: TagProgress, offset: UUID): Future[Done] = {
+    // The next progress is written without waiting for this one, so decide now that this one is older. The driver would
+    // do that when it sends the write, and once more when it sends the write to a second node because the first one
+    // doesn't answer. Then old progress could win, and the next recovery would use numbers again.
+    val timestamp = timestamps.next()
     insertTagProgress.futureResult().flatMap { ps =>
       execute(
         ps.bind(progress.persistenceId, tag, progress.sequenceNr: JLong, progress.tagPidSequenceNr: JLong, offset)
+          .setQueryTimestamp(timestamp)
       )
     }
+  }
 
   override def writeScanning(persistenceId: PersistenceId, sequenceNr: SequenceNr): Future[Done] =
     insertTagScanning.futureResult().flatMap(ps => execute(ps.bind(persistenceId, sequenceNr: JLong)))
@@ -137,9 +145,12 @@ private[scylladb] final class TagTables(
       .map(_ => Done)
 
   // The whole cluster takes part in this, so it needs much longer than the driver waits for other statements. Let ScyllaDB
-  // decide when to give up. That is after a minute by default (truncate_request_timeout_in_ms).
+  // decide when to give up. That is after a minute by default (truncate_request_timeout_in_ms). Until then the driver must
+  // not send it to another node as well, which it only does with idempotent statements.
   private def truncate(statement: String): Future[Done] =
-    session.prepare(statement).flatMap(ps => execute(ps.bind().setTimeout(Duration.ofMinutes(10))))
+    session
+      .prepare(statement)
+      .flatMap(ps => execute(ps.bind().setTimeout(Duration.ofMinutes(10)).setIdempotent(false)))
 
   private def bindEvent(
     ps: PreparedStatement,

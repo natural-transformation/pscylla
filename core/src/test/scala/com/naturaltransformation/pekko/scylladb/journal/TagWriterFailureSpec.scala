@@ -22,6 +22,8 @@ import com.naturaltransformation.pekko.scylladb.journal.TagWriter._
 import com.naturaltransformation.pekko.scylladb.journal.TagWriters.ActorNotRunning
 
 import org.apache.pekko.Done
+import org.apache.pekko.actor.Status
+import org.apache.pekko.testkit.TestProbe
 
 /** What a tag writer does when the database doesn't keep up, or when writes fail. */
 class TagWriterFailureSpec extends TagWriterFixture {
@@ -163,6 +165,58 @@ class TagWriterFailureSpec extends TagWriterFixture {
       writer ! TagWrite(events.drop(2))
       expectWrite(events(2) -> 3, events(3) -> 4)
       expectProgress(events(3), 4)
+    }
+  }
+
+  // The recovery wants this before it saves its position. The next one must know the progress up to there.
+  "A write that waits for the progress" must {
+
+    "be answered when the progress has been saved, but others right after the write" in
+      new Setup(defaultSettings.copy(maxBatchSize = 2)) {
+        val slowProgress = List.fill(2)(storage.progressWrites.hold())
+        val e1           = event("p1", 1)
+        val e2           = event("p2", 1)
+        val other        = TestProbe()
+        writer ! TagWrite(Vector(e1), awaitProgress = true)
+        writer.tell(TagWrite(Vector(e2)), other.ref)
+        expectWrite(e1 -> 1, e2 -> 1)
+        tables.receiveN(2).toSet shouldBe
+          Set(e1, e2).map(e => ProgressWrite(tag, TagProgress(e.persistenceId, 1, 1), e.timeUuid))
+        other.expectMsg(Done)
+        sender.expectNoMessage(100.millis)
+        slowProgress.foreach(_.success(Done))
+        sender.expectMsg(Done)
+      }
+
+    "fail when the progress can't be saved" in new Setup(defaultSettings.copy(maxBatchSize = 1)) {
+      storage.progressWrites.fail(DatabaseFailure)
+      val e1 = event("p1", 1)
+      writer ! TagWrite(Vector(e1), awaitProgress = true)
+      expectWrite(e1 -> 1)
+      expectProgress(e1, 1)
+      sender.expectMsg(Status.Failure(DatabaseFailure))
+      expectLog("Tag progress write has failed")
+      parent.expectMsg(TagWriters.TagWriteFailed(DatabaseFailure))
+      parent.expectMsg(TagWriters.ProgressNotSaved("p1"))
+    }
+
+    "be answered after the last batch when it is split" in new Setup(defaultSettings.copy(maxBatchSize = 2)) {
+      val events   = (1L to 3L).map(event("p1", _)) :+ event("p1", 4, Today.previous(1))
+      val progress = List.fill(3)(storage.progressWrites.hold())
+      writer ! TagWrite(events, awaitProgress = true)
+      expectWrite(events(0) -> 1, events(1) -> 2)
+      expectProgress(events(1), 2)
+      expectWrite(events(2) -> 3)
+      expectProgress(events(2), 3)
+      writer ! Flush
+      expectWrite(events(3) -> 4)
+      expectProgress(events(3), 4)
+      sender.expectMsg(FlushComplete)
+
+      progress.take(2).foreach(_.success(Done))
+      sender.expectNoMessage(100.millis)
+      progress.last.success(Done)
+      sender.expectMsg(Done)
     }
   }
 
