@@ -66,7 +66,13 @@ private[scylladb] object TableOptions {
     val compaction = config.getConfig(compactionPath)
     require(compaction.hasPath("class"), s"$compactionPath must have a class")
     TableOptions(
-      compaction.root().unwrapped().asScala.map { case (key, value) => key -> value.toString }.toMap,
+      // A configuration sets an option to null to remove it, when it inherits the options of another one.
+      compaction
+        .root()
+        .unwrapped()
+        .asScala
+        .collect { case (key, value) if value != null => key -> value.toString }
+        .toMap,
       config.getLong("gc-grace-seconds"),
       tombstoneGcMode(config.getString("tombstone-gc-mode")),
       Option.when(config.hasPath("time-to-live"))(config.getDuration("time-to-live", TimeUnit.SECONDS))

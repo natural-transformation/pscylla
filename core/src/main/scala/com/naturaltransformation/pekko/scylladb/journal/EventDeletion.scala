@@ -93,7 +93,10 @@ private[scylladb] final class EventDeletion(
     else insertDeletedTo.futureResult().flatMap(ps => execute(ps.bind(persistenceId, toSequenceNr: JLong)))
 
   private def deleteRows(persistenceId: String, deletedTo: Long, toSequenceNr: Long): Future[Unit] = {
-    val lowest  = partitionNr(deletedTo + 1, settings.targetPartitionSize)
+    // Earlier deletes have emptied the partitions before `deletedTo`. But when this is a retry one of them has failed, and
+    // we don't know where. So start from the first partition then.
+    val isRetry = toSequenceNr <= deletedTo
+    val lowest  = if (isRetry) 0L else partitionNr(deletedTo + 1, settings.targetPartitionSize)
     val highest =
       partitionNr(toSequenceNr, settings.targetPartitionSize) + 1 // may have been moved to the next partition
     val deleted = (lowest to highest).grouped(partitionsAtATime).foldLeft(FutureUnit) { (previous, partitions) =>

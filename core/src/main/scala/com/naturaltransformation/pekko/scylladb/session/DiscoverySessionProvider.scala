@@ -39,8 +39,11 @@ private[session] object DiscoverySessionProvider {
 
   private def contactPoints(system: ActorSystem, config: Config)(implicit ec: ExecutionContext): Future[Seq[String]] = {
     val serviceName = config.getString("name")
-    Discovery(system).discovery.lookup(serviceName, config.getDuration("lookup-timeout").toScala).map {
-      _.addresses.map { target =>
+    Discovery(system).discovery.lookup(serviceName, config.getDuration("lookup-timeout").toScala).map { found =>
+      // Without contact points the driver connects to the local host. That could be another database.
+      if (found.addresses.isEmpty)
+        throw new IllegalStateException(s"Pekko Discovery found no addresses for ScyllaDB service [$serviceName]")
+      found.addresses.map { target =>
         val port = target.port.getOrElse(
           throw new ConfigurationException(
             s"Pekko Discovery for ScyllaDB service [$serviceName] must provide a port for [${target.host}]"
