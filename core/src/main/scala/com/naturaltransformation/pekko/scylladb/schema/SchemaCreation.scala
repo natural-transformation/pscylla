@@ -124,7 +124,7 @@ private[scylladb] object SchemaCreation {
     Future
       .traverse(connected)(schemaVersion(session, _))
       .map(_.distinct.size <= 1)
-      // A node has just gone away. It's not worth to wait for it.
+      // A node has just gone away. Go on without it.
       .recover { case NonFatal(_) => true }
       .flatMap { agreed =>
         if (agreed || deadline.isOverdue()) FutureUnit
