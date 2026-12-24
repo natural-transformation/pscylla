@@ -57,8 +57,8 @@ private[scylladb] object TagWriter {
       with NoStackTrace
 
   /**
-   * Write events of one persistence id. Answered with `Done` when they have been written, or with `ActorNotRunning` when
-   * they have been dropped because the persistent actor has stopped.
+   * Write events of one persistence id. Answered with `Done` when they have been written, or with `ActorNotRunning`
+   * when they have been dropped because the persistent actor has stopped.
    */
   final case class TagWrite(events: Seq[Serialized]) extends NoSerializationVerificationNeeded
 
@@ -323,12 +323,13 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
               formatOffset(progress.offset)
             )
             parent ! TagWriters.TagWriteFailed(e)
+            parent ! TagWriters.ProgressNotSaved(pid)
         }
     }
 
   /**
-   * Answers the writes of a persistence id that are about to be dropped. Without this the journal would wait for them until
-   * a timeout, and the next recovery of the persistence id waits for the journal.
+   * Answers the writes of a persistence id that are about to be dropped. Without this the journal would wait for them
+   * until a timeout, and the next recovery of the persistence id waits for the journal.
    */
   private def answerDropped(buffer: Buffer, persistenceId: PersistenceId): Unit =
     (buffer.nextBatch ++ buffer.pending)

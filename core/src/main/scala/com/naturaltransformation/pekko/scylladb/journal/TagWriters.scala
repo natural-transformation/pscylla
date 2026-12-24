@@ -60,6 +60,9 @@ private[scylladb] object TagWriters {
   /** Sent by the tag writers. The events will be found again by scanning, so don't save that they were written. */
   final case class TagWriteFailed(reason: Throwable)
 
+  /** Sent by the tag writers. The events have been written, but the next recovery would not know that. */
+  final case class ProgressNotSaved(persistenceId: PersistenceId)
+
   private case object WriteTagScanningTick
   private final case class WriteTagScanningCompleted(result: Try[Done], startTime: Long, size: Int)
   private final case class PersistentActorTerminated(persistenceId: PersistenceId, ref: ActorRef)
@@ -101,6 +104,10 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
 
   private var toBeWrittenScanning: Map[PersistenceId, SequenceNr] = Map.empty
   private var pendingScanning: Map[PersistenceId, SequenceNr]     = Map.empty
+
+  // The next recovery has to look at old events of these, because their progress could not be saved. It would use a
+  // number twice if it didn't. So don't save a later position until then.
+  private var withoutScanning: Set[PersistenceId] = Set.empty
 
   private var currentPersistentActors: Map[PersistenceId, ActorRef] = Map.empty
 
@@ -156,6 +163,8 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
       }
 
     case TagWriteFailed(_) => forgetScanning()
+
+    case ProgressNotSaved(pid) => withoutScanning += pid
 
     case PersistentActorStarting(pid, persistentActor) =>
       // the journal can be used without an actor, for example in tests
@@ -232,6 +241,7 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
     val withoutProgress = (tagActors.keySet -- tagProgresses.keySet).map(_ -> TagProgress(pid, 0, 0))
     log.debug("Pid [{}] set tag progress [{}]. Tags to reset: [{}]", pid, tagProgresses, withoutProgress)
     pendingScanning -= pid
+    withoutScanning -= pid
     val acks = (tagProgresses.toList ++ withoutProgress).map { case (tag, progress) =>
       askTagActor(tag, ResetPersistenceId(tag, progress))
     }
@@ -242,7 +252,8 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
   /** Remembers the highest sequence number of each persistence id. */
   private def updatePendingScanning(events: Seq[Serialized]): Unit =
     pendingScanning = events.foldLeft(pendingScanning) { (pending, event) =>
-      pending.updated(event.persistenceId, math.max(event.sequenceNr, pending.getOrElse(event.persistenceId, 0L)))
+      if (withoutScanning(event.persistenceId)) pending
+      else pending.updated(event.persistenceId, math.max(event.sequenceNr, pending.getOrElse(event.persistenceId, 0L)))
     }
 
   /** After a failure it is not known which events have been written. Then the next recovery has to look at more events. */
