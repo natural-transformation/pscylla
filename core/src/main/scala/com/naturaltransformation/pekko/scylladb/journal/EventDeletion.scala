@@ -76,6 +76,8 @@ private[scylladb] final class EventDeletion(
       _ <- delete(statements.deleteFromAllPersistenceIds).recover {
              case MissingTable() if !settings.supportAllPersistenceIds => Done
            }
+      // The journal writes this for all events, also for those without tags.
+      _ <- delete(statements.deleteTagScanning).recover { case MissingTable() => Done }
     } yield Done
   }
 
