@@ -20,6 +20,7 @@ import scala.collection.mutable
 import scala.concurrent.{ExecutionContext, Future, Promise}
 
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet
+import com.datastax.oss.driver.api.core.servererrors.UnauthorizedException
 import com.typesafe.config.ConfigFactory
 
 import com.naturaltransformation.pekko.scylladb.session.FakeCqlSession
@@ -124,7 +125,7 @@ class SchemaCreationSpec
     }
 
     "not make the session fail when it can't be created, because it may exist already" in {
-      val failure = new RuntimeException("User has no CREATE permission")
+      val failure = new UnauthorizedException(null, "User has no CREATE permission")
       val driver  = new FakeCqlSession(request =>
         if (request.statements.exists(_.cql.contains("KEYSPACE IF NOT EXISTS pekko\n"))) Future.failed(failure)
         else Future.successful(FakeDb.pages(Nil))

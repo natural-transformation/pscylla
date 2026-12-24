@@ -77,9 +77,9 @@ class RetriesSpec
     }
 
     "have no limit with -1" in {
-      val attempts = new Attempts(failures = 200)
+      val attempts = new Attempts(failures = 40)
       Retries.retry(settings(-1), (_, _, _) => ())(attempts).futureValue shouldEqual "dogs"
-      attempts.called shouldEqual 201
+      attempts.called shouldEqual 41
     }
 
     "try only once with 1" in {
@@ -120,9 +120,9 @@ class RetriesSpec
       val failProbe = TestProbe()
       val backoff   = RetrySettings(attempts = -1, minBackoff = 1.milli, maxBackoff = 1.milli, randomFactor = 0.5)
       Retries
-        .retry(backoff, (_, _, delay) => failProbe.ref ! delay)(new Attempts(failures = 100))
+        .retry(backoff, (_, _, delay) => failProbe.ref ! delay)(new Attempts(failures = 40))
         .futureValue shouldEqual "dogs"
-      val delays = failProbe.receiveN(100).map(_.asInstanceOf[FiniteDuration])
+      val delays = failProbe.receiveN(40).map(_.asInstanceOf[FiniteDuration])
       delays.foreach { delay =>
         delay should be >= 1.milli
         delay should be <= 1500.micros

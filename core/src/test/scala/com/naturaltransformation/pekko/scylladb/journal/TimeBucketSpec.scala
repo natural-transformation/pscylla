@@ -20,6 +20,7 @@ import com.datastax.oss.driver.api.core.uuid.Uuids
 import com.naturaltransformation.pekko.scylladb.{BucketSize, Day, Hour, Minute, Second}
 
 import org.scalacheck.Gen
+import org.scalatest.Assertion
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
@@ -60,38 +61,46 @@ class TimeBucketSpec extends AnyWordSpec with Matchers with ScalaCheckPropertyCh
 
   "A time bucket" must {
 
-    val sizes: Gen[BucketSize] = Gen.oneOf(Day, Hour, Minute, Second)
-    val times: Gen[Long]       = Gen.choose(0L, 4102444800000L) // until 2100
+    val times: Gen[Long] = Gen.choose(0L, 4102444800000L) // until 2100
+
+    def forAllSizes(test: BucketSize => Assertion): Unit =
+      List(Day, Hour, Minute, Second).foreach(size => withClue(s"$size ")(test(size)))
 
     "contain exactly the times from its start until the next one" in {
-      forAll(times, sizes) { (time, size) =>
-        val bucket = TimeBucket(time, size)
-        bucket.within(Uuids.startOf(time)) shouldBe true
-        bucket.within(Uuids.startOf(bucket.key)) shouldBe true
-        bucket.within(Uuids.endOf(bucket.next().key - 1)) shouldBe true
-        bucket.within(Uuids.startOf(bucket.next().key)) shouldBe false
-        bucket.within(Uuids.endOf(bucket.key - 1)) shouldBe false
+      forAll(times) { time =>
+        forAllSizes { size =>
+          val bucket = TimeBucket(time, size)
+          bucket.within(Uuids.startOf(time)) shouldBe true
+          bucket.within(Uuids.startOf(bucket.key)) shouldBe true
+          bucket.within(Uuids.endOf(bucket.next().key - 1)) shouldBe true
+          bucket.within(Uuids.startOf(bucket.next().key)) shouldBe false
+          bucket.within(Uuids.endOf(bucket.key - 1)) shouldBe false
+        }
       }
     }
 
     "be the same for every time and every uuid in it" in {
-      forAll(times, sizes, Gen.choose(0.0, 1.0)) { (time, size, position) =>
-        val bucket = TimeBucket(time, size)
-        val other  = bucket.key + ((size.durationMillis - 1) * position).toLong
-        TimeBucket(other, size) shouldBe bucket
-        TimeBucket(Uuids.startOf(other), size) shouldBe bucket
+      forAll(times, Gen.choose(0.0, 1.0)) { (time, position) =>
+        forAllSizes { size =>
+          val bucket = TimeBucket(time, size)
+          val other  = bucket.key + ((size.durationMillis - 1) * position).toLong
+          TimeBucket(other, size) shouldBe bucket
+          TimeBucket(Uuids.startOf(other), size) shouldBe bucket
+        }
       }
     }
 
     "be found by going forward and back" in {
-      forAll(times, sizes, Gen.choose(0, 50)) { (time, size, steps) =>
-        val bucket = TimeBucket(time, size)
-        val later  = Iterator.iterate(bucket)(_.next()).drop(steps).next()
-        later.previous(steps) shouldBe bucket
-        later.key - bucket.key shouldBe steps * size.durationMillis
-        (bucket < later) shouldBe steps > 0
-        (later > bucket) shouldBe steps > 0
-        bucket <= later shouldBe true
+      forAll(times, Gen.choose(0, 50)) { (time, steps) =>
+        forAllSizes { size =>
+          val bucket = TimeBucket(time, size)
+          val later  = Iterator.iterate(bucket)(_.next()).drop(steps).next()
+          later.previous(steps) shouldBe bucket
+          later.key - bucket.key shouldBe steps * size.durationMillis
+          (bucket < later) shouldBe steps > 0
+          (later > bucket) shouldBe steps > 0
+          bucket <= later shouldBe true
+        }
       }
     }
 

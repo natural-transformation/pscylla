@@ -31,7 +31,7 @@ import com.naturaltransformation.pekko.scylladb.{FakeDb, TestSettings}
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.testkit.TestKit
 
-import org.scalacheck.Gen
+import org.scalacheck.{Gen, Shrink}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpecLike
@@ -46,6 +46,9 @@ class EventWriterSpec
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =
     PropertyCheckConfiguration(minSuccessful = 500)
+
+  // Smaller values are not always valid ones, so don't look for them after a failure.
+  private implicit def noShrink[T]: Shrink[T] = Shrink.shrinkAny
 
   // Everything runs on the thread of the test. So all requests have been sent when `write` returns.
   private implicit val ec: ExecutionContext = ExecutionContext.parasitic
