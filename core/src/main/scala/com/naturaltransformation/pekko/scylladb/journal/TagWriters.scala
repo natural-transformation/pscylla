@@ -65,6 +65,9 @@ private[scylladb] object TagWriters {
   private final case class PersistentActorTerminated(persistenceId: PersistenceId, ref: ActorRef)
   private final case class TagWriterTerminated(tag: Tag)
 
+  /** All tags of these events are in the tag_views table. */
+  private final case class EventsWritten(events: Seq[Serialized]) extends NoSerializationVerificationNeeded
+
   /** A message for a tag writer that is being stopped. */
   private final case class PassivateBufferEntry(message: Any, response: Promise[Any])
 }
@@ -118,14 +121,20 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
         )
         sender() ! ActorNotRunning
       } else {
-        updatePendingScanning(events)
         // the order of the events is kept within each tag
         val byTag = events.flatMap(event => event.tags.toList.map(_ -> event)).groupMap(_._1)(_._2)
         Future
           .traverse(byTag.toList) { case (tag, tagged) => askTagActor(tag, TagWrite(tagged)) }
-          .map(_ => Done)
+          .map { _ =>
+            self ! EventsWritten(events)
+            Done
+          }
           .pipeTo(sender())
       }
+
+    // Not earlier than this. A tag writer drops events when their persistent actor stops, and the next recovery must
+    // find them.
+    case EventsWritten(events) => updatePendingScanning(events)
 
     case WriteTagScanningTick => writeTagScanning()
 
