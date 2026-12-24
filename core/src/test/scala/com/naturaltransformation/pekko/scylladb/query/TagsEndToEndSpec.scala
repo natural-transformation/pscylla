@@ -80,14 +80,15 @@ abstract class TagsEndToEnd(name: String, bucketSize: BucketSize)
     // The last write of each persistence id. The journal waits for it before a recovery.
     @volatile private var writes = Map.empty[PersistenceId, Future[Any]].withDefaultValue(Future.unit)
 
-    def newOffset(): UUID =
+    /** @param ago how long ago the event was written */
+    def newOffset(ago: FiniteDuration = Duration.Zero): UUID =
       new UUID(
-        Uuids.startOf(System.currentTimeMillis() + clockAhead).getMostSignificantBits,
+        Uuids.startOf(System.currentTimeMillis() + clockAhead - ago.toMillis).getMostSignificantBits,
         counter.incrementAndGet()
       )
 
     def recover(pid: PersistenceId, actor: ActorRef): Future[Any] =
-      writes(pid).recover { case _ => Done }.flatMap(_ => recovery.recover(pid, actor, db.highestSequenceNr(pid)))
+      recovery.recover(pid, actor, writes(pid).recover { case _ => Done }.map(_ => db.highestSequenceNr(pid)))
 
     def persist(pid: PersistenceId)(implicit timeout: Timeout): Future[Unit] = {
       val events = db.persist(pid, count = 1 + Random.nextInt(3), () => newOffset())
@@ -103,14 +104,22 @@ abstract class TagsEndToEnd(name: String, bucketSize: BucketSize)
   /**
    * @param maxClockDifference of the two nodes, in milliseconds
    * @param maxOldEvents how many events each persistence id can have whose tags have never been written
+   * @param deleted whether the old events are from the last days, and had been written until somebody has deleted that. A
+   *                live query doesn't look back that far, so only the tables are checked then.
    */
-  private class Scenario(maxClockDifference: Int, maxOldEvents: Int) {
+  private class Scenario(maxClockDifference: Int, maxOldEvents: Int, deleted: Boolean) {
     private val db    = new UnreliableTables(statements, bucketSize, tag)
     private val nodes =
       Vector(new Node(db, clockAhead = Random.nextInt(maxClockDifference + 1).toLong), new Node(db, 0L))
     private val pids = (1 to 4).map(n => s"p$n")
 
-    if (maxOldEvents > 0) pids.foreach(db.persist(_, Random.nextInt(maxOldEvents), () => nodes.last.newOffset()))
+    if (deleted) pids.foreach { pid =>
+      (48 to 1 by -1).foreach { hours =>
+        db.persist(pid, Random.nextInt(maxOldEvents / 24), () => nodes.last.newOffset(hours.hours))
+      }
+      db.deleteProgress(pid)
+    }
+    else if (maxOldEvents > 0) pids.foreach(db.persist(_, Random.nextInt(maxOldEvents), () => nodes.last.newOffset()))
 
     // A typed persistent actor keeps its ActorRef when it starts again after a failure (onPersistFailure).
     @volatile private var waitingToRestart = Map.empty[PersistenceId, (Node, ActorRef)]
@@ -172,7 +181,8 @@ abstract class TagsEndToEnd(name: String, bucketSize: BucketSize)
         .run()
 
       def awaitDelivered(end: Deadline): Future[Unit] =
-        if (end.isOverdue() || query.isCompleted || delivered.size >= pids.map(db.tagged(_).size).sum) Future.unit
+        if (deleted || end.isOverdue() || query.isCompleted || delivered.size >= pids.map(db.tagged(_).size).sum)
+          Future.unit
         else pause(200).flatMap(_ => awaitDelivered(end))
 
       for {
@@ -199,8 +209,8 @@ abstract class TagsEndToEnd(name: String, bucketSize: BucketSize)
         Option.when(db.lastProgress(pid) != numbered.lastOption)(
           s"The progress of $pid is ${db.lastProgress(pid)} instead of ${numbered.lastOption}"
         ),
-        Option.when(!db.progressIsOrdered(pid))(s"Old progress of $pid can replace newer progress"),
-        Option.when(delivered != expected)(
+        Option.when(!deleted && !db.progressIsOrdered(pid))(s"Old progress of $pid can replace newer progress"),
+        Option.when(!deleted && delivered != expected)(
           s"$pid: of ${expected.size} events, ${expected.diff(delivered).take(20)} have not been delivered, " +
             s"${delivered.diff(expected).take(20)} more than once. In order: ${delivered == delivered.sorted}"
         )
@@ -209,8 +219,8 @@ abstract class TagsEndToEnd(name: String, bucketSize: BucketSize)
   }
 
   /** Runs many scenarios at the same time. */
-  protected def check(maxClockDifference: Int, maxOldEvents: Int = 0): Unit = {
-    val scenarios = Vector.fill(40)(new Scenario(maxClockDifference, maxOldEvents))
+  protected def check(maxClockDifference: Int, maxOldEvents: Int = 0, deleted: Boolean = false): Unit = {
+    val scenarios = Vector.fill(40)(new Scenario(maxClockDifference, maxOldEvents, deleted))
     Await.result(Future.traverse(scenarios)(_.run()), 2.minutes).flatten shouldBe empty
   }
 }
@@ -240,6 +250,14 @@ class TagsEndToEndSpec extends TagsEndToEnd("TagsEndToEndSpec", Day) {
     "deliver every event once, also when the clocks are different" in check(maxClockDifference = 200)
     "deliver every event once, also when many old events are repaired" in
       check(maxClockDifference = 200, maxOldEvents = 3000)
+  }
+}
+
+/** Every hour is a time bucket of its own. A repair writes ten of them at a time, and can end after each time. */
+class TagsEndToEndDeletedSpec extends TagsEndToEnd("TagsEndToEndDeletedSpec", Hour) {
+  "Tag writes" must {
+    "use every number once, also when the progress of old events has been deleted" in
+      check(maxClockDifference = 0, maxOldEvents = 240, deleted = true)
   }
 }
 

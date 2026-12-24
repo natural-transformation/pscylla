@@ -44,9 +44,9 @@ private[journal] final case class TagNumbers(last: Map[PersistenceId, TagProgres
 
   def isEmpty: Boolean = last.isEmpty
 
-  /** Goes on from there. */
+  /** Goes on from there. Without a row there is nothing to go on from. */
   def reset(progress: TagProgress): TagNumbers =
-    if (progress.tagPidSequenceNr == 0) remove(progress.persistenceId)
+    if (progress.written == 0 && progress.tagPidSequenceNr == 0) remove(progress.persistenceId)
     else TagNumbers(last.updated(progress.persistenceId, progress))
 
   def remove(persistenceId: PersistenceId): TagNumbers = TagNumbers(last - persistenceId)

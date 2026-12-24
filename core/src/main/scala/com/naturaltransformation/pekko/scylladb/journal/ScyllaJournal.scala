@@ -175,11 +175,16 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
     // The previous incarnation may have deleted events that this one replays. Pekko asks for them in several batches, and
     // the first one must not have events that the next ones don't find any more.
     val deleted = deletes.finishedAfter(persistenceId, fromSequenceNr)
-    for {
+    val last    = for {
       _       <- writesInProgress.getOrElse(persistenceId, FutureDone)
       _       <- deleted
       highest <- sequenceNrs.highest(persistenceId, fromSequenceNr)
-      _       <- tagRecovery.fold(FutureDone)(_.recover(persistenceId, persistentActor, highest))
+    } yield highest
+    // Not in a callback, because recoveries have to run in the order of the requests.
+    val recovered = tagRecovery.fold(FutureDone)(_.recover(persistenceId, persistentActor, last))
+    for {
+      _       <- recovered
+      highest <- last
     } yield {
       log.debug("[{}] Highest sequence number from [{}] is [{}]", persistenceId, fromSequenceNr, highest)
       highest

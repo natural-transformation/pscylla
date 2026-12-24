@@ -55,6 +55,9 @@ final class UnreliableTables(statements: JournalStatements, bucketSize: BucketSi
   // ScyllaDB keeps the value with the highest timestamp. So these remember when they were written.
   private var progress = Map.empty[PersistenceId, (Long, SequenceNr, TagPidSequenceNr)]
 
+  // When the progress was deleted. ScyllaDB hides everything with an earlier timestamp.
+  private var progressDeleted = Map.empty[PersistenceId, Long].withDefaultValue(0L)
+
   // All timestamps that were used for each progress
   private var progressTimes = Map.empty[(PersistenceId, TagPidSequenceNr), Set[Long]].withDefaultValue(Set.empty)
   private var scanning      = Map.empty[PersistenceId, (Long, SequenceNr)]
@@ -105,7 +108,8 @@ final class UnreliableTables(statements: JournalStatements, bucketSize: BucketSi
       }
 
     case (cql, List(pid: PersistenceId, _, sequenceNr: Long, number: Long, _)) if cql == statements.insertTagProgress =>
-      if (progress.get(pid).forall(_._1 < time)) progress = progress.updated(pid, (time, sequenceNr, number))
+      if (time > progressDeleted(pid) && progress.get(pid).forall(_._1 < time))
+        progress = progress.updated(pid, (time, sequenceNr, number))
       progressTimes = progressTimes.updated((pid, number), progressTimes((pid, number)) + time)
       Nil
 
@@ -160,6 +164,13 @@ final class UnreliableTables(statements: JournalStatements, bucketSize: BucketSi
   }
 
   // ---- what a test needs ----
+
+  /** Deletes the progress, to have all events written again. No other write may be on its way. */
+  def deleteProgress(pid: PersistenceId): Unit = synchronized {
+    progressDeleted = progressDeleted.updated(pid, System.currentTimeMillis() * 1000)
+    progress -= pid
+    scanning -= pid
+  }
 
   /** Stores new events in the messages table. Not all of them have the tag. */
   def persist(pid: PersistenceId, count: Int, newOffset: () => UUID): Seq[Serialized] = synchronized {

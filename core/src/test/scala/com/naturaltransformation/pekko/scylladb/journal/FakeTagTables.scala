@@ -17,6 +17,7 @@
 package com.naturaltransformation.pekko.scylladb.journal
 
 import java.nio.ByteBuffer
+import java.util.UUID
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -30,15 +31,16 @@ import com.naturaltransformation.pekko.scylladb.session.{FakeCqlSession, FakeReq
  * All tables that a repair of tag writes needs, in memory. There is only the persistence id "p".
  *
  * @param tags the tags of the stored events. The first one has sequence number 1.
+ * @param offsets the offset of the event with this sequence number
  */
-class FakeTagTables(statements: JournalStatements, tags: Seq[Set[Tag]]) {
+class FakeTagTables(statements: JournalStatements, tags: Seq[Set[Tag]], offsets: Int => UUID = _ => Uuids.timeBased()) {
 
   private val messages: Vector[Row] = tags.toVector.zipWithIndex.map { case (tagsOfEvent, i) =>
     FakeDb.row(
       "persistence_id" -> "p",
       "partition_nr"   -> 0L,
       "sequence_nr"    -> (i + 1L),
-      "timestamp"      -> Uuids.timeBased(),
+      "timestamp"      -> offsets(i + 1),
       "event"          -> ByteBuffer.wrap(Array[Byte](1)),
       "ser_id"         -> 1,
       "ser_manifest"   -> "",

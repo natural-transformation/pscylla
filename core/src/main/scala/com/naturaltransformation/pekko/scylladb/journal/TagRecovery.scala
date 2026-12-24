@@ -21,6 +21,8 @@ import scala.concurrent.duration._
 import scala.concurrent.{ExecutionContext, Future, Promise}
 import scala.util.control.NoStackTrace
 
+import com.datastax.oss.driver.api.core.uuid.Uuids
+
 import com.naturaltransformation.pekko.scylladb.journal.TagWriters._
 import com.naturaltransformation.pekko.scylladb.query.PersistenceIdEvents
 import com.naturaltransformation.pekko.scylladb.{FutureDone, PersistenceId, SequenceNr, Tag}
@@ -66,11 +68,11 @@ private[scylladb] object TagRecovery {
       extends RuntimeException(s"Persistent actor [$persistenceId] stopped during recovery")
       with NoStackTrace
 
-  /** Without its progress the next events would get numbers that have been used. */
+  /** Without the progress, events would get numbers that have been used. */
   private final class HiddenProgressException(persistenceId: PersistenceId, tags: Set[Tag])
       extends RuntimeException(
-        s"The progress of [$persistenceId] has been saved for the tags [${tags.mkString(", ")}], but it can't be read. Has " +
-          "it been deleted with a timestamp in the future?"
+        s"The progress of [$persistenceId] can't be saved for the tags [${tags.mkString(", ")}]. Has it been deleted with a " +
+          "timestamp in the future?"
       )
 }
 
@@ -104,8 +106,13 @@ private[scylladb] final class TagRecovery(
   // they stop after `tag-write-timeout`. So don't let a tag writer have more than this many of them at the same time.
   private val timeBucketsAtATime = 10
 
-  // Every attempt doubles the time, in milliseconds. So this is enough for clocks that differ by 17 minutes.
-  private val maxAttemptsToShow = 20
+  // The first row of a tag that has to win against a delete gets the next time that is a multiple of this. So recoveries that
+  // follow each other quickly use the same one, also on different nodes. With the current time, a row that arrives late
+  // could replace the progress of a later recovery.
+  private val startInterval = 10.seconds.toMillis
+
+  // Every attempt uses a later time. So this is enough when the clock of the node that has deleted is 3 minutes ahead.
+  private val maxAttemptsToStart = 20
 
   // The last recovery of each persistence id, until it has ended.
   private val running = new ConcurrentHashMap[PersistenceId, Future[Done]]
@@ -119,14 +126,18 @@ private[scylladb] final class TagRecovery(
    * A persistent actor gives up after `recovery-event-timeout` (30 seconds). When a repair needs longer, the next recovery
    * goes on from the saved position.
    *
+   * This has to be called in the order in which the persistent actors start, and `highest` can still be on its way then.
+   * Otherwise the recovery of an actor that has stopped could run after the one of its successor, when its answer is slow.
+   *
    * @param highest the highest sequence number that has been used, or 0 for a new persistence id
    */
-  def recover(persistenceId: PersistenceId, persistentActor: ActorRef, highest: SequenceNr): Future[Done] = {
+  def recover(persistenceId: PersistenceId, persistentActor: ActorRef, highest: Future[SequenceNr]): Future[Done] = {
     // Nothing stops a recovery when its persistent actor stops. Two of them at the same time would write the same events
     // with different numbers. So wait for the last one. It ends soon, because its next write is refused.
-    val ended  = Promise[Done]()
-    val last   = Option(running.put(persistenceId, ended.future)).getOrElse(FutureDone)
-    val result = last.flatMap(_ => start(persistenceId, persistentActor, highest)).recover {
+    val started = System.currentTimeMillis()
+    val ended   = Promise[Done]()
+    val last    = Option(running.put(persistenceId, ended.future)).getOrElse(FutureDone)
+    val result  = last.flatMap(_ => highest).flatMap(start(persistenceId, persistentActor, _, started)).recover {
       // This is not a failure of the database, so the circuit breaker of the journal must not count it.
       case _: TagRecovery.ActorStoppedException => Done
     }
@@ -137,29 +148,42 @@ private[scylladb] final class TagRecovery(
     result
   }
 
-  private def start(persistenceId: PersistenceId, persistentActor: ActorRef, highest: SequenceNr): Future[Done] =
+  private def start(
+    persistenceId: PersistenceId,
+    persistentActor: ActorRef,
+    highest: SequenceNr,
+    started: Long
+  ): Future[Done] =
     for {
       _ <- tagWriters ? PersistentActorStarting(persistenceId, persistentActor)
       // the journal can be used without an actor, for example by the typed EventWriter
       hasActor = persistentActor != system.deadLetters
-      _       <- if (highest == 0) setTagProgress(persistenceId, Map.empty) else repair(persistenceId, highest, hasActor)
+      _       <- if (highest == 0) setTagProgress(persistenceId, Map.empty)
+           else repair(persistenceId, highest, hasActor, started)
     } yield Done
 
-  private def repair(persistenceId: PersistenceId, highest: SequenceNr, hasActor: Boolean): Future[Done] =
+  private def repair(
+    persistenceId: PersistenceId,
+    highest: SequenceNr,
+    hasActor: Boolean,
+    started: Long
+  ): Future[Done] =
     for {
       // Read the position first. It is saved after the progress. So the progress that is read here includes everything up to
       // the position, also when the node that had the persistence id before is just saving both.
       scannedTo <- tables.readScanning(persistenceId)
       progress  <- resetTagWriters(persistenceId, highest)
-      _         <- writeMissing(persistenceId, progress, scannedTo.getOrElse(1L), highest, checkActor = hasActor)
+      _         <- writeMissing(persistenceId, progress, scannedTo.getOrElse(1L), highest, checkActor = hasActor, started)
     } yield Done
 
   /** Writes all events that are missing. The persistent actor must not be running. */
-  def rebuild(persistenceId: PersistenceId): Future[Done] =
+  def rebuild(persistenceId: PersistenceId): Future[Done] = {
+    val started = System.currentTimeMillis()
     for {
       progress <- resetTagWriters(persistenceId, highest = Long.MaxValue)
-      _        <- writeMissing(persistenceId, progress, from = 1L, to = Long.MaxValue, checkActor = false)
+      _        <- writeMissing(persistenceId, progress, from = 1L, to = Long.MaxValue, checkActor = false, started)
     } yield Done
+  }
 
   /** Lets the tag writers continue where the last event in the database ended. */
   private def resetTagWriters(persistenceId: PersistenceId, highest: SequenceNr): Future[Map[Tag, TagProgress]] =
@@ -183,7 +207,8 @@ private[scylladb] final class TagRecovery(
     progress: Map[Tag, TagProgress],
     from: SequenceNr,
     to: SequenceNr,
-    checkActor: Boolean
+    checkActor: Boolean,
+    started: Long
   ): Future[Done] =
     if (from > to) FutureDone
     else {
@@ -198,58 +223,63 @@ private[scylladb] final class TagRecovery(
         .current(persistenceId, from, to)(row => Future.successful(serialization.raw(row)))
         .via(TagRecovery.lastOfSameSequenceNr)
         .grouped(eventsAtATime)
-        .mapAsync(1) { group =>
-          val missing = group.flatMap(withMissingTags(progress, _))
-          val newTags = missing.flatMap(_.tags).toSet -- progress.keySet
-          val isLast  = group.size < eventsAtATime
+        .foldAsync(progress) { (known, group) =>
+          val isLast = group.size < eventsAtATime
+          val first  = firstEvents(group.flatMap(withMissingTags(known, _))) -- known.keySet
           for {
+            progress <- if (first.isEmpty) Future.successful(known) else startTags(persistenceId, first, to, started)
             // The next recovery doesn't look at these events again. It must know from the progress how many there are,
             // otherwise new events get the same numbers.
-            _ <- write(persistenceId, missing, checkActor, awaitProgress = !isLast || newTags.nonEmpty)
-            _ <- if (newTags.isEmpty) FutureDone else showProgress(persistenceId, newTags, missing, highest = to)
+            missing = group.flatMap(withMissingTags(progress, _))
+            _      <- write(persistenceId, missing, checkActor, awaitProgress = !isLast)
             // Save how far we are, so that the next recovery can go on from here if this one takes too long.
             _ <- if (isLast) FutureDone else tables.writeScanning(persistenceId, group.last.sequenceNr)
-          } yield Done
+          } yield progress
         }
         .runWith(Sink.ignore)
     }
 
   /**
-   * Makes sure that the next recovery finds the progress of tags that had none before.
+   * Makes sure that the progress of all tags can be read, before their first event is written. Tags without progress get a
+   * row with number 0.
    *
-   * It is hidden when somebody has deleted the progress of the tag, to have all events written again for example. Because
-   * then ScyllaDB ignores everything with an earlier timestamp, and progress has the timestamp of its event. In that case
-   * this saves it again with the current time.
+   * Progress has the time of its event, and somebody can have deleted the progress of a tag since then, to have all events
+   * written again for example. After that ScyllaDB hides everything with an earlier timestamp. Nobody would notice. The next
+   * recovery would start after these events, without knowing how many there are, and use their numbers again.
    *
-   * @param events what has just been written. The first events with these tags are among them.
+   * @param first the first event of each tag without progress
+   * @param started when this recovery was requested
+   * @return the progress of all tags
    */
-  private def showProgress(
+  private def startTags(
     persistenceId: PersistenceId,
-    newTags: Set[Tag],
-    events: Seq[Serialized],
+    first: Map[Tag, Serialized],
     highest: SequenceNr,
+    started: Long,
     attempt: Int = 0
-  ): Future[Done] =
-    readProgress(persistenceId, highest).flatMap { saved =>
-      val hidden = newTags -- saved.keySet
-      if (hidden.isEmpty) {
-        // The next events must get later timestamps than this.
-        if (attempt == 0) FutureDone else setTagProgress(persistenceId, saved)
-      } else if (attempt > maxAttemptsToShow)
-        Future.failed(new TagRecovery.HiddenProgressException(persistenceId, hidden))
-      else {
-        // The clock of the node that has deleted the progress can be ahead. So try a later time after each attempt.
-        val ahead   = if (attempt == 0) 0L else 1L << attempt
-        val written = (System.currentTimeMillis() + ahead) * 1000
-        Future
-          .traverse(hidden.toList) { tag =>
-            val tagged   = events.filter(_.tags.contains(tag))
-            val progress = TagProgress(persistenceId, tagged.last.sequenceNr, tagged.size.toLong, written)
-            tables.writeProgress(tag, progress, tagged.last.timeUuid)
-          }
-          .flatMap(_ => showProgress(persistenceId, newTags, events, highest, attempt + 1))
-      }
-    }
+  ): Future[Map[Tag, TagProgress]] = {
+    def timestamp(event: Serialized): Long =
+      // Just before the first event. So all nodes use the same one, and it can't replace progress when it arrives late.
+      if (attempt == 0) Uuids.unixTimestamp(event.timeUuid) * 1000 - 1
+      // The progress has been deleted. The clock of that node can be ahead, so try a later time after each attempt.
+      else (started / startInterval + attempt) * startInterval * 1000
+
+    for {
+      _ <- Future.traverse(first.toList) { case (tag, event) =>
+             tables.writeProgress(tag, TagProgress(persistenceId, 0, 0, timestamp(event)), event.timeUuid)
+           }
+      saved    <- readProgress(persistenceId, highest)
+      hidden    = first -- saved.keySet
+      progress <- if (hidden.isEmpty) setTagProgress(persistenceId, saved).map(_ => saved)
+                  else if (attempt == maxAttemptsToStart)
+                    Future.failed(new TagRecovery.HiddenProgressException(persistenceId, hidden.keySet))
+                  else startTags(persistenceId, hidden, highest, started, attempt + 1)
+    } yield progress
+  }
+
+  /** The first event of each tag. */
+  private def firstEvents(events: Seq[Serialized]): Map[Tag, Serialized] =
+    events.reverseIterator.flatMap(event => event.tags.map(_ -> event)).toMap
 
   /** The event with only those tags that it has not been written for. None if there are no such tags. */
   private def withMissingTags(progress: Map[Tag, TagProgress], event: Serialized): Option[Serialized] = {

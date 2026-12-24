@@ -151,12 +151,13 @@ private[scylladb] final class TagTables(
     }
 
   def deleteProgress(tag: Tag, persistenceId: PersistenceId): Future[Done] =
-    readProgress(persistenceId).flatMap(_.get(tag).fold(FutureDone) { progress =>
-      // A delete also hides what is written with an earlier timestamp. So don't use a higher one than it needs.
-      session.prepare(statements.deleteTagProgress).flatMap { ps =>
-        execute(ps.bind(persistenceId, tag).setQueryTimestamp(progress.written))
-      }
-    })
+    for {
+      ps       <- session.prepare(statements.deleteTagProgress)
+      progress <- readProgress(persistenceId)
+      // This must also delete progress that was written earlier, and that this node doesn't see yet.
+      timestamp = progress.get(tag).fold(0L)(_.written).max(System.currentTimeMillis() * 1000)
+      _        <- execute(ps.bind(persistenceId, tag).setQueryTimestamp(timestamp))
+    } yield Done
 
   /** The next recovery of the persistence id then looks at all events to find missing tag writes. */
   def deleteScanning(persistenceId: PersistenceId): Future[Done] =

@@ -42,8 +42,8 @@ import org.scalatest.time.{Millis, Seconds, Span}
 import org.scalatest.wordspec.AnyWordSpecLike
 
 /** For tests of [[TagRecovery]] with [[FakeTagTables]]. There is only the persistence id "p". */
-abstract class TagRecoveryFixture(name: String)
-    extends TestKit(ActorSystem(name, ConfigFactory.parseString("pekko.loglevel = OFF")))
+abstract class TagRecoveryFixture(name: String, config: String = "")
+    extends TestKit(ActorSystem(name, ConfigFactory.parseString("pekko.loglevel = OFF\n" + config)))
     with AnyWordSpecLike
     with Matchers
     with ScalaFutures
@@ -73,7 +73,10 @@ abstract class TagRecoveryFixture(name: String)
 
     def rebuild(): Future[Done] = recovery.rebuild("p")
 
-    def recover(highest: Long, actor: ActorRef = newActor()): Future[Done] = recovery.recover("p", actor, highest)
+    def recover(highest: Long, actor: ActorRef = newActor()): Future[Done] =
+      recover(Future.successful(highest), actor)
+
+    def recover(highest: Future[Long], actor: ActorRef): Future[Done] = recovery.recover("p", actor, highest)
 
     /** @param offset the time of the event, on the clock of this node */
     def write(sequenceNr: Long, tags: Set[Tag], offset: UUID = Uuids.timeBased()): Unit = {

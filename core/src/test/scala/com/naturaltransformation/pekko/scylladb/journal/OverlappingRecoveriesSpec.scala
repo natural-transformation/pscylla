@@ -16,6 +16,9 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
+import scala.concurrent.Promise
+import scala.concurrent.duration._
+
 import org.apache.pekko.actor.ActorRef
 
 /**
@@ -115,6 +118,25 @@ class OverlappingRecoveriesSpec extends TagRecoveryFixture("OverlappingRecoverie
       reading.open()
       secondRecovery.futureValue
       db.tagViews shouldBe numbered(1L to 3000L)
+    }
+
+    // The journal reads the highest sequence number first, and that can take longer than the restart of the actor.
+    "be accepted from the running actor when the recovery of the last one gets its answer later" in {
+      val db         = new FakeTagTables(statements, Seq.fill(2)(red))
+      val node       = new Node(db.driver)
+      val answer     = Promise[Long]()
+      val firstActor = newActor()
+      val first      = node.recover(answer.future, firstActor)
+      stop(firstActor)
+      val second = node.recover(2)
+      expectNoMessage(100.millis)
+
+      answer.success(2)
+      first.futureValue
+      second.futureValue
+      node.awaitHandled()
+      node.write(3, red)
+      db.tagViews shouldBe numbered(1L to 3L)
     }
   }
 }

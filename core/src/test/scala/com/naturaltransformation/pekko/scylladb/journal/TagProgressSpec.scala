@@ -18,7 +18,6 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
-import com.naturaltransformation.pekko.scylladb.Tag
 import com.naturaltransformation.pekko.scylladb.session.FakeCqlSession
 
 import org.apache.pekko.Done
@@ -29,8 +28,6 @@ import org.apache.pekko.Done
  */
 class TagProgressSpec extends TagRecoveryFixture("TagProgressSpec") {
   import system.dispatcher
-
-  private def currentMicros(): Long = System.currentTimeMillis() * 1000
 
   /** The timestamps of all writes of progress, by the number within the tag. */
   private def timestamps(drivers: FakeCqlSession*): Map[Long, Set[Long]] = (for {
@@ -43,7 +40,7 @@ class TagProgressSpec extends TagRecoveryFixture("TagProgressSpec") {
     // The persistence id has moved to the second node, whose clock is 3 seconds behind.
     "not replace newer progress of another node" in {
       val db     = new FakeTagTables(statements, Seq.fill(3)(red))
-      val saving = new Barrier(_.cql == statements.insertTagProgress)
+      val saving = new Barrier(s => s.cql == statements.insertTagProgress && s.values(3) == 3L)
       val slow   = db.slowDriver(arrives = saving)
       val first  = new Node(slow).recover(3)
       saving.awaitReached()
@@ -58,89 +55,45 @@ class TagProgressSpec extends TagRecoveryFixture("TagProgressSpec") {
       db.progress shouldBe Map("red" -> (4L, 4L))
       db.tagViews shouldBe numbered(1L to 4L)
 
-      // Both nodes have saved the third event, with the same timestamp. That of the fourth one is higher.
-      val used = timestamps(slow, db.driver)
-      used.keySet shouldBe Set(3L, 4L)
-      used(3L) should have size 1
-      used(4L).min should be > used(3L).max
-    }
-  }
-
-  // ScyllaDB hides everything that has an earlier timestamp than a delete. The events are older than that.
-  "Progress that has been deleted" must {
-
-    def checkRepair(tags: Seq[Set[Tag]])(delete: FakeTagTables => Unit): Unit = {
-      val db = new FakeTagTables(statements, tags)
-      new Node(db.driver).recover(tags.size.toLong).futureValue shouldBe Done
-      delete(db)
-      db.scannedTo = None
-      db.progress shouldBe empty
-
-      val node = new Node(db.driver)
-      node.recover(tags.size.toLong).futureValue shouldBe Done
-      db.progress shouldBe Map("red" -> (tags.size.toLong, tags.size.toLong))
-      node.write(tags.size + 1L, red)
-      awaitAssert(db.progress shouldBe Map("red" -> (tags.size + 1L, tags.size + 1L)))
-      db.tagViews shouldBe numbered(1L to tags.size + 1L)
+      // Both nodes have started the tag and saved the third event, with the same timestamps. Later progress has higher ones.
+      val used = timestamps(slow, db.driver).toSeq.sortBy(_._1)
+      used.map(_._1) shouldBe List(0L, 3L, 4L)
+      used.foreach(_._2 should have size 1)
+      used.map(_._2.head) shouldBe sorted
     }
 
-    "be saved again by a recovery" in checkRepair(Seq.fill(5)(red))(_.deleteProgress("red"))
-
-    "be saved again when there are many events" in {
-      checkRepair(Seq.fill(2500)(red))(_.deleteProgress("red"))
+    // A recovery writes the first row of a tag, with number 0, before it writes the events.
+    "not be hidden by the first row of a tag" in {
+      val start = System.currentTimeMillis() - 10000
+      val db    = new FakeTagTables(statements, Seq.fill(3)(red), nr => Uuids.startOf(start + nr * 1000))
+      new Node(db.driver).recover(3).futureValue shouldBe Done
+      timestamps(db.driver)(0L) shouldBe Set((start + 1000) * 1000 - 1)
     }
 
-    "be saved again when the clock of the node that has deleted it is ahead" in {
-      checkRepair(Seq.fill(5)(red))(_.deleteProgress("red", currentMicros() + 5000000))
-    }
+    // The first node has written an event, but its progress arrives only when the second one starts the tag.
+    "be used by another node that is just starting" in {
+      val db     = new FakeTagTables(statements, Seq.fill(5)(red))
+      val saving = new Barrier(_.cql == statements.insertTagProgress)
+      val first  = new Node(db.slowDriver(arrives = saving))
+      first.recover(0).futureValue shouldBe Done
+      first.write(1, red)
+      saving.awaitReached()
 
-    "be saved again after the plugin has deleted it" in {
-      checkRepair(Seq.fill(5)(red))(db => new Node(db.driver).deleteProgress("red"))
-    }
-
-    "be saved again when all events are written again" in {
-      val db   = new FakeTagTables(statements, Seq.fill(1500)(red))
-      val node = new Node(db.driver)
-      node.rebuild().futureValue shouldBe Done
-      node.deleteProgress("red")
-      db.progress shouldBe empty
-      new Node(db.driver).rebuild().futureValue shouldBe Done
-      db.progress shouldBe Map("red" -> (1500L, 1500L))
-      db.tagViews shouldBe numbered(1L to 1500L)
-    }
-
-    "not change the progress of other tags" in {
-      val both = Set("red", "blue")
-      // The journal has lost its last two events, but the progress of the blue ones includes them.
-      val db = new FakeTagTables(statements, Seq.fill(3)(both))
-      db.progress = Map("blue" -> (5L, 5L))
-      db.deleteProgress("red")
-
-      val node = new Node(db.driver)
-      node.recover(3).futureValue shouldBe Done
-      db.progress shouldBe Map("blue" -> (5L, 5L), "red" -> (3L, 3L))
-      node.write(4, both)
-      awaitAssert(db.progress shouldBe Map("blue" -> (4L, 6L), "red" -> (4L, 4L)))
-      db.tagViews shouldBe numbered(1L to 4L) ++ Map(("blue", 6L) -> Set(4L))
-    }
-
-    // A new event would get number 1 again.
-    "fail the recovery when it can't be saved again" in {
-      val db = new FakeTagTables(statements, Seq.fill(5)(red))
-      db.deleteProgress("red", currentMicros() + 24L * 60 * 60 * 1000000)
-      val failure = new Node(db.driver).recover(5).failed.futureValue
-      failure.getMessage should include("The progress of [p] has been saved for the tags [red], but it can't be read.")
-      db.scannedTo shouldBe None
-    }
-  }
-
-  "A recovery" must {
-    "only look at the progress again for tags that had none" in {
-      val db = new FakeTagTables(statements, Seq.fill(5)(red))
-      db.progress = Map("red" -> (2L, 2L))
-      new Node(db.driver).recover(5).futureValue shouldBe Done
+      // The first read is at the start of the recovery.
+      var reads   = 0
+      val reading =
+        new Barrier(s => s.cql == statements.selectTagProgressForPersistenceId && { reads += 1; reads == 2 })
+      val driver = db.slowDriver(arrives = reading)
+      val result = new Node(driver).recover(5)
+      reading.awaitReached()
+      saving.open()
+      awaitAssert(db.progress shouldBe Map("red" -> (1L, 1L)))
+      reading.open()
+      result.futureValue shouldBe Done
       awaitAssert(db.progress shouldBe Map("red" -> (5L, 5L)))
-      db.driver.statements.count(_.cql == statements.selectTagProgressForPersistenceId) shouldBe 1
+      db.tagViews shouldBe numbered(1L to 5L)
+      // The first event has not been written again.
+      driver.statements.count(_.cql == statements.insertTagView) shouldBe 4
     }
   }
 }

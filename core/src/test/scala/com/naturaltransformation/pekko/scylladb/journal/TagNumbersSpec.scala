@@ -104,5 +104,12 @@ class TagNumbersSpec extends AnyWordSpec with Matchers with PropertyChecks {
       // For example a row of Pekko Persistence Cassandra, from a node with a clock that was ahead
       next(written = (time + 4000) * 1000) shouldBe (time + 4000) * 1000 + 1
     }
+
+    "come after the first row of a tag, which has number 0" in {
+      val time       = 1700000000000L
+      val numbers    = TagNumbers().reset(TagProgress(pid, 0, 0, written = (time + 4000) * 1000))
+      val (_, first) = numbers.assign(List(eventAt(time, pid, 21))).get
+      first.map(e => e.number -> e.written) shouldBe List(1L -> ((time + 4000) * 1000 + 1))
+    }
   }
 }
