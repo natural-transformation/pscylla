@@ -77,6 +77,10 @@ class TableOptionsSpec extends AnyWordSpec with Matchers {
       compaction("""class = "A", "it's" = "o'clock"""") shouldBe "{'class': 'A', 'it''s': 'o''clock'}"
     }
 
+    "not have an option that is null, which is how a configuration removes an inherited option" in {
+      compaction("""class = "A", min_threshold = 4, min_threshold = null""") shouldBe "{'class': 'A'}"
+    }
+
     "be rejected without a class" in {
       failure(
         "table-compaction-strategy.class = null"
