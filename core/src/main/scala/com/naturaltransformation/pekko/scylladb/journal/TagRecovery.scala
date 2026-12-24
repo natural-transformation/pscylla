@@ -65,6 +65,10 @@ private[scylladb] final class TagRecovery(
   // used for local asks
   private implicit val timeout: Timeout = Timeout(10.seconds)
 
+  // Events of different time buckets can't be written together. So a group of events can need as many writes, one after
+  // the other, and other persistence ids can use the same tag.
+  private val writeTimeout = Timeout(1.minute)
+
   // Wait until this many events have been written before reading more. That limits how much the tag writers buffer.
   private val eventsAtATime = 1000
 
@@ -73,6 +77,9 @@ private[scylladb] final class TagRecovery(
    *
    * This must be done before the actor persists events, also when it doesn't replay any. Otherwise new events are
    * numbered from 1 again, and queries drop them as duplicates.
+   *
+   * The circuit breaker of the journal gives up after 10 seconds (`call-timeout`). When a repair needs longer, the actor
+   * stops, and its next recovery goes on from the saved position.
    *
    * @param highest the highest sequence number that has been used, or 0 for a new persistence id
    */
@@ -158,7 +165,7 @@ private[scylladb] final class TagRecovery(
     if (missing.isEmpty) FutureDone
     else {
       log.debug("[{}] Writing [{}] events that are missing in tag_views", persistenceId, missing.size)
-      (tagWriters ? WriteEvents(missing, checkActor, awaitProgress = awaitProgress)).flatMap {
+      tagWriters.ask(WriteEvents(missing, checkActor, writeTimeout, awaitProgress))(writeTimeout).flatMap {
         case ActorNotRunning =>
           Future.failed(new IllegalStateException(s"Persistent actor [$persistenceId] stopped during recovery"))
         case _ => FutureDone
