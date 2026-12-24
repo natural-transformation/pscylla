@@ -17,6 +17,7 @@ import scala.concurrent.{ExecutionContext, Future}
 import scala.util.{Failure, Success}
 
 import com.datastax.oss.driver.api.core.cql.Row
+import com.typesafe.config.ConfigValueFactory
 
 import com.naturaltransformation.pekko.scylladb.journal.{EventDeletion, SequenceNrs}
 import com.naturaltransformation.pekko.scylladb.reconciler.{Reconciliation, ReconciliationSettings}
@@ -76,9 +77,15 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
   )
   private val snapshots          = new SnapshotTable(system, plugin.session, snapshotSettings)
   private val snapshotStatements = new SnapshotStatements(snapshotSettings)
-  private lazy val tags          = new Reconciliation(
+  // The settings of a second plugin are a copy of the default ones, and the copy still has the location of the default
+  // plugin. So use our own location, or else the events of the wrong plugin are deleted.
+  private lazy val tags = new Reconciliation(
     system,
-    new ReconciliationSettings(system.settings.config.getConfig(s"$pluginLocation.reconciler"))
+    new ReconciliationSettings(
+      system.settings.config
+        .getConfig(s"$pluginLocation.reconciler")
+        .withValue("plugin-location", ConfigValueFactory.fromAnyRef(pluginLocation))
+    )
   )
 
   if (dryRun)
