@@ -103,6 +103,16 @@ class TagWritersSpec extends TagWriterFixture {
       writer("blue").reply(Status.Failure(DatabaseFailure))
       sender.expectMsg(Status.Failure(DatabaseFailure))
     }
+
+    "tell when one of the tag writers has dropped the events" in new Tags("red", "blue") {
+      startActor("p1")
+      tagWriters ! WriteEvents(List(event("p1", 1, tags = Set("red", "blue"))))
+      writer("red").expectMsgType[TagWrite]
+      writer("red").reply(ActorNotRunning)
+      writer("blue").expectMsgType[TagWrite]
+      writer("blue").reply(Done)
+      sender.expectMsg(ActorNotRunning)
+    }
   }
 
   "A flush of all tag writers" must {

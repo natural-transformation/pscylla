@@ -19,6 +19,7 @@ import scala.concurrent.duration._
 
 import com.naturaltransformation.pekko.scylladb.journal.FakeTagStorage._
 import com.naturaltransformation.pekko.scylladb.journal.TagWriter._
+import com.naturaltransformation.pekko.scylladb.journal.TagWriters.ActorNotRunning
 
 import org.apache.pekko.Done
 import org.apache.pekko.testkit.TestProbe
@@ -72,7 +73,7 @@ class TagWriterStateSpec extends TagWriterFixture {
       expectWrite(e11 -> 11)
 
       writer ! ResetPersistenceId(tag, TagProgress("p1", 5, 5))
-      sender.expectMsg(ResetPersistenceIdComplete)
+      sender.receiveN(2) shouldBe List(ActorNotRunning, ResetPersistenceIdComplete)
       firstWrite.success(Done)
       expectProgress(e11, 11)
 
@@ -104,13 +105,12 @@ class TagWriterStateSpec extends TagWriterFixture {
       writer ! TagWrite(events)
       writer ! TagWrite(Vector(other))
       writer ! ResetPersistenceId(tag, TagProgress("p1", 1, 1))
-      sender.expectMsg(ResetPersistenceIdComplete)
+      sender.receiveN(2) shouldBe List(ActorNotRunning, ResetPersistenceIdComplete)
 
       // can send 2 and 3 again due to the reset
       writer ! TagWrite(events.drop(1))
       writer ! Flush
       expectWrite(events(1) -> 2, events(2) -> 3, other -> 1)
-      // The first write is not answered. Its persistent actor has stopped.
       sender.receiveN(3) shouldBe List(Done, Done, FlushComplete)
     }
 
@@ -125,7 +125,7 @@ class TagWriterStateSpec extends TagWriterFixture {
       val events = (1L to 3L).map(event("p1", _))
       writer ! TagWrite(events)
       writer ! ResetPersistenceId(tag, TagProgress("p1", 2, 2))
-      sender.expectMsg(ResetPersistenceIdComplete)
+      sender.receiveN(2) shouldBe List(ActorNotRunning, ResetPersistenceIdComplete)
       writer ! TagWrite(events.drop(2))
 
       firstWrite.success(Done)
@@ -133,6 +133,34 @@ class TagWriterStateSpec extends TagWriterFixture {
       expectWrite(events(2) -> 3)
       expectProgress(events(2), 3)
       expectNoWrite()
+    }
+  }
+
+  // The journal waits for an answer, and the next recovery of the persistence id waits for the journal.
+  "The writes of a persistent actor that stops" must {
+
+    "be answered when idle" in new Setup {
+      writer ! TagWrite(Vector(event("p1", 1)))
+      writer ! TagWrite(Vector(event("p1", 2)))
+      writer ! DropState("p1")
+      sender.receiveN(2) shouldBe List(ActorNotRunning, ActorNotRunning)
+      writer ! Flush
+      sender.expectMsg(FlushComplete)
+      expectNoWrite()
+    }
+
+    "be answered once during a write" in new Setup(defaultSettings.copy(maxBatchSize = 1)) {
+      val firstWrite = storage.eventWrites.hold()
+      val e1         = event("p1", 1)
+      writer ! TagWrite(Vector(e1))
+      expectWrite(e1 -> 1)
+      writer ! TagWrite(Vector(event("p1", 2)))
+      writer ! DropState("p1")
+      sender.receiveN(2) shouldBe List(ActorNotRunning, ActorNotRunning)
+      firstWrite.success(Done)
+      expectProgress(e1, 1)
+      expectNoWrite()
+      sender.expectNoMessage(50.millis)
     }
   }
 

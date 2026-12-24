@@ -53,5 +53,13 @@ class KnownPositionsSpec extends AnyWordSpec with Matchers {
       remaining(now = 3000) shouldBe Set("r")
       remaining(now = 3001) shouldBe empty
     }
+
+    "remember that some have been forgotten" in {
+      val known = KnownPositions(Map("p" -> at(1)), now = 1000)
+      known.withoutOlderThan(1.second, now = 2000).anyForgotten shouldBe false
+      val later = known.withoutOlderThan(1.second, now = 2001)
+      later.anyForgotten shouldBe true
+      later.updated("p", at(2), now = 2001).withoutOlderThan(1.second, now = 2001).anyForgotten shouldBe true
+    }
   }
 }

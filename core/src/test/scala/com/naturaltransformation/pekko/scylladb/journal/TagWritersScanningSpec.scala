@@ -33,8 +33,8 @@ import org.apache.pekko.testkit.{TestActors, TestProbe}
 class TagWritersScanningSpec extends TagWriterFixture {
 
   // Events are written right away. The timers only run when a test lets time pass.
-  private val settings = defaultSettings.copy(flushInterval = Duration.Zero)
-  private val tick     = settings.scanningFlushInterval
+  private val tick     = 2.seconds
+  private val settings = defaultSettings.copy(flushInterval = Duration.Zero, scanningFlushInterval = tick)
 
   private class ScanningSetup(pids: PersistenceId*) {
     val sender: TestProbe            = TestProbe()
@@ -54,12 +54,12 @@ class TagWritersScanningSpec extends TagWriterFixture {
       sender.expectMsg(Done)
     }
 
-    /** The first write of an event with a tag fails, and the second one succeeds. */
-    def writeWithFailure(pid: PersistenceId, sequenceNr: Long): Unit = {
-      storage.eventWrites.fail(DatabaseFailure)
+    /** Writes an event with a tag. That takes longer, and can fail. */
+    def writeTagged(pid: PersistenceId, sequenceNr: Long): Unit =
       tagWriters ! WriteEvents(List(event(pid, sequenceNr, tags = Set("red"))))
-      expectLog("Writing tags has failed")
-      tables.expectMsgType[EventsWrite]
+
+    /** Waits until the event and its progress have been written. */
+    def expectWritten(): Unit = {
       tables.expectMsgType[EventsWrite]
       tables.expectMsgType[ProgressWrite]
       sender.expectMsg(Done)
@@ -101,39 +101,79 @@ class TagWritersScanningSpec extends TagWriterFixture {
       expectScanning("p1" -> 2)
     }
 
-    "not be saved when a tag write has failed before the next tick" in new ScanningSetup("p1", "p2") {
-      write("p2", 1)
-      writeWithFailure("p1", 1)
-      nextTick()
-      nextTick()
-      expectNoScanning()
-
-      // later events are fine
-      write("p1", 2)
-      nextTick()
-      nextTick()
-      expectScanning("p1" -> 2)
-    }
-
-    "not be saved when a tag write has failed after the next tick" in new ScanningSetup("p1", "p2") {
-      write("p2", 1)
-      nextTick()
-      writeWithFailure("p1", 1)
-      nextTick()
-      nextTick()
-      expectNoScanning()
-    }
-
-    "not be saved when the progress could not be saved" in new ScanningSetup("p1") {
-      storage.progressWrites.fail(DatabaseFailure)
-      tagWriters ! WriteEvents(List(event("p1", 1, tags = Set("red"))))
+    "not be saved before the events have been written" in new ScanningSetup("p1") {
+      private val slowWrite = storage.eventWrites.hold()
+      writeTagged("p1", 1)
       tables.expectMsgType[EventsWrite]
+      (1 to 3).foreach(_ => nextTick())
+      expectNoScanning()
+
+      slowWrite.success(Done)
       tables.expectMsgType[ProgressWrite]
-      expectLog("Tag progress write has failed")
       sender.expectMsg(Done)
       nextTick()
       nextTick()
+      expectScanning("p1" -> 1)
+    }
+
+    // The persistent actor didn't get to know that its events are in the table. The next recovery has to look there.
+    "not be saved for events that are dropped because their persistent actor stops" in new ScanningSetup("p1") {
+      private val slowWrite       = storage.eventWrites.hold()
+      private val persistentActor = system.actorOf(TestActors.blackholeProps)
+      tagWriters ! PersistentActorStarting("p2", persistentActor)
+      sender.expectMsg(PersistentActorStartingAck)
+      writeTagged("p1", 1)
+      tables.expectMsgType[EventsWrite]
+      writeTagged("p2", 1)
+      awaitHandled(tagWriters)
+      system.stop(persistentActor)
+      sender.expectMsg(ActorNotRunning)
+
+      slowWrite.success(Done)
+      tables.expectMsgType[ProgressWrite]
+      sender.expectMsg(Done)
+      nextTick()
+      nextTick()
+      expectScanning("p1" -> 1)
       expectNoScanning()
+    }
+
+    "not be saved for events before a failed tag write" in new ScanningSetup("p1", "p2", "p3") {
+      write("p2", 1)
+      nextTick()
+      write("p3", 1)
+      storage.eventWrites.fail(DatabaseFailure)
+      writeTagged("p1", 1)
+      expectLog("Writing tags has failed")
+      tables.expectMsgType[EventsWrite]
+      expectWritten() // the second attempt
+      nextTick()
+      nextTick()
+      expectScanning("p1" -> 1)
+      expectNoScanning()
+    }
+
+    // The next recovery would continue with a number that has been used already.
+    "not move on after a failure to save the progress, until the next recovery" in new ScanningSetup("p1", "p2") {
+      storage.progressWrites.fail(DatabaseFailure)
+      writeTagged("p1", 1)
+      expectWritten()
+      expectLog("Tag progress write has failed")
+      awaitHandled(tagWriters)
+
+      write("p1", 2)
+      write("p2", 1)
+      nextTick()
+      nextTick()
+      expectScanning("p2" -> 1)
+      expectNoScanning()
+
+      tagWriters ! SetTagProgress("p1", Map.empty)
+      sender.expectMsg(TagProcessAck)
+      write("p1", 3)
+      nextTick()
+      nextTick()
+      expectScanning("p1" -> 3)
     }
 
     "be forgotten when it can't be saved" in new ScanningSetup("p1", "p2") {

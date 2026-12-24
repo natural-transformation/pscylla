@@ -24,7 +24,7 @@ import com.naturaltransformation.pekko.scylladb.journal.TagWriter._
 import com.naturaltransformation.pekko.scylladb.journal.TagWriters._
 
 import org.apache.pekko.Done
-import org.apache.pekko.actor.{ActorRef, PoisonPill, Props, Status}
+import org.apache.pekko.actor.{ActorIdentity, ActorRef, Identify, PoisonPill, Props, Status}
 import org.apache.pekko.testkit.{TestActors, TestProbe}
 import org.apache.pekko.util.Timeout
 
@@ -169,13 +169,13 @@ class TagWritersPassivationSpec extends TagWriterFixture {
         ask(PersistentActorStarting("p1", persistentActor), PersistentActorStartingAck)
         ask(SetTagProgress("p1", progress), TagProcessAck)
 
-        // The writer has another life than the persistent actor, so find out who it is.
+        // The writer is the only child. It has another life than the persistent actor, so find out who it is.
         val e = event("p1", n, tags = Set("red"))
         ask(WriteEvents(List(e)), Done)
         tables.expectMsg(EventsWrite("red", List(("p1", n, n))))
         tables.expectMsg(ProgressWrite("red", TagProgress("p1", n, n), e.timeUuid))
-        system.actorSelection(tagWriters.path / "red").tell(org.apache.pekko.actor.Identify("red"), sender.ref)
-        val writer = sender.expectMsgType[org.apache.pekko.actor.ActorIdentity].ref.get
+        system.actorSelection(tagWriters.path / "*").tell(Identify("red"), sender.ref)
+        val writer = sender.expectMsgType[ActorIdentity].ref.get
 
         sender.watch(persistentActor)
         sender.watch(writer)

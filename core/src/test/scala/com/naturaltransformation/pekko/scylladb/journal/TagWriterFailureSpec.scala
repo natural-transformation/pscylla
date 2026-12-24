@@ -19,6 +19,7 @@ import scala.concurrent.duration._
 
 import com.naturaltransformation.pekko.scylladb.journal.FakeTagStorage._
 import com.naturaltransformation.pekko.scylladb.journal.TagWriter._
+import com.naturaltransformation.pekko.scylladb.journal.TagWriters.ActorNotRunning
 
 import org.apache.pekko.Done
 
@@ -167,7 +168,7 @@ class TagWriterFailureSpec extends TagWriterFixture {
         timePasses(10.seconds)
         expectWrite(other -> 1)
         expectProgress(other, 1)
-        sender.expectMsg(Done)
+        sender.receiveN(2) shouldBe List(ActorNotRunning, Done)
       }
 
     "not block the events of others when the actor stops before the failure" in
@@ -189,7 +190,7 @@ class TagWriterFailureSpec extends TagWriterFixture {
         writer ! Flush
         expectWrite(others(2) -> 3)
         expectProgress(others(2), 3)
-        sender.receiveN(2) shouldBe List(Done, FlushComplete)
+        sender.receiveN(3) shouldBe List(ActorNotRunning, Done, FlushComplete)
       }
 
     "not block the events of others when the actor starts again" in new Setup(defaultSettings.copy(maxBatchSize = 2)) {
@@ -203,7 +204,7 @@ class TagWriterFailureSpec extends TagWriterFixture {
       expectWriteFailure()
 
       writer ! ResetPersistenceId(tag, TagProgress("p1", 0, 0))
-      sender.expectMsg(ResetPersistenceIdComplete)
+      sender.receiveN(2) shouldBe List(ActorNotRunning, ResetPersistenceIdComplete)
       // The recovery finds the events that are missing. They are older, so they go first.
       writer ! TagWrite(failed)
       expectWrite(failed(0) -> 1, failed(1) -> 2)
