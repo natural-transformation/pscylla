@@ -127,7 +127,7 @@ class BackTrackSpec
     "look further back from time to time" in {
       val (p1, p2, tag) = (newPid(), newPid(), newTag())
       val events        = eventsAt(tag, recently)((p1, 1, 9000), (p2, 1, 1000))
-      val other         = newSystem("""
+      val other         = anotherNode("""
         pekko.persistence.scylladb.events-by-tag.back-track {
           period = 1s
           long-interval = 2s

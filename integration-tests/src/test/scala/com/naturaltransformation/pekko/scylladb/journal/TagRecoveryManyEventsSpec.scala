@@ -63,7 +63,7 @@ class TagRecoveryManyEventsSpec
       val all        = 1L to 5000L
       writeMessages(newEvents(pid, all)(_ => Set(tag)))
 
-      val other = newSystem()
+      val other = anotherNode()
       other.actorOf(TestEntity.props(pid))
       eventually(scannedTo(pid) should not be empty)
       shutdown(other, duration = 30.seconds)

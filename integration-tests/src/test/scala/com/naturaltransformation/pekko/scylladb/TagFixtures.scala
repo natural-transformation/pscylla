@@ -48,6 +48,13 @@ object TagFixtures {
     }
   """
 
+  private val WithoutAutocreate: String = """
+    pekko.persistence.scylladb {
+      journal { keyspace-autocreate = off, tables-autocreate = off }
+      snapshot { keyspace-autocreate = off, tables-autocreate = off }
+    }
+  """
+
   /** Queries without offset start this long ago. */
   def startingFrom(hoursAgo: Int): String = {
     val start = LocalDateTime.now(ZoneOffset.UTC).minusHours(hoursAgo.toLong)
@@ -76,6 +83,9 @@ trait TagFixtures { this: ScyllaSpec =>
     val settings = plugin.settings.journalSettings
     new TagTables(plugin.session, plugin.statements, settings.writeProfile, settings.readProfile)
   }
+
+  /** The same as `newSystem`, but it doesn't try to create the tables again. That is slow when the server is busy. */
+  def anotherNode(overrides: String = ""): ActorSystem = newSystem(TagFixtures.WithoutAutocreate + overrides)
 
   // ---- with persistent actors ----
 
@@ -136,6 +146,10 @@ trait TagFixtures { this: ScyllaSpec =>
     tagTables.writeEvents(tag, numbered).futureValue
 
   // ---- what is stored ----
+
+  /** How many events of the persistence id are in the messages table. */
+  def storedMessages(pid: String): Int =
+    cql(s"SELECT sequence_nr FROM $keyspace.messages WHERE persistence_id = ? ALLOW FILTERING", pid).size
 
   /** The rows of the tag_views table, in the order of their numbers. */
   def tagViewRows(tag: String, pid: String): List[TagViewRow] =

@@ -37,14 +37,12 @@ class TagScanningSpec
     """)
     with TagFixtures {
 
-  private def storedMessages(pid: String): Int =
-    cql(s"SELECT sequence_nr FROM $keyspace.messages WHERE persistence_id = ? AND partition_nr = 0", pid).size
-
   /** Persists three events, and stops the actor before they are in the tag_views table. */
   private def stopBeforeTagWrite(pid: String, tag: String): Unit = {
     val entity = start(pid)
+    val before = storedMessages(pid)
     entity ! PersistAll(List("1", "2", "3").map(Tagged(_, Set(tag))))
-    eventually(storedMessages(pid) shouldBe 3)
+    eventually(storedMessages(pid) shouldBe before + 3)
     expectNoMessage(200.millis) // The tag writer gets the events right after that, and keeps them.
     stop(entity)
   }
@@ -78,13 +76,12 @@ class TagScanningSpec
 
     "not wait for tag writes that were dropped because the actor stopped" in {
       val (pid, tag) = (newPid(), newTag())
-      stopBeforeTagWrite(pid, tag)
-
-      val before = System.nanoTime()
+      val before     = System.nanoTime()
+      (1 to 4).foreach(_ => stopBeforeTagWrite(pid, tag))
       start(pid)
-      // Nobody answers a dropped write. Then it takes 10 seconds until the wait is given up.
-      (System.nanoTime() - before).nanos should be < 9.seconds
-      tagNumbers(tag, pid) shouldBe numbered(1L to 3L)
+      // Without an answer for a dropped write, each of the four recoveries after one waits 10 seconds for it.
+      (System.nanoTime() - before).nanos should be < 35.seconds
+      tagNumbers(tag, pid) shouldBe numbered(1L to 12L)
     }
   }
 }

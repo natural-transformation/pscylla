@@ -29,7 +29,7 @@ import org.apache.pekko.persistence.query.{NoOffset, PersistenceQuery}
 /** Every node has tag writers of its own. They write to the same tables, and don't know about each other. */
 class TagWritesOfTwoNodesSpec extends ScyllaSpec(TagFixtures.Patient) with TagFixtures {
 
-  private lazy val other: ActorSystem              = newSystem()
+  private lazy val other: ActorSystem              = anotherNode()
   private lazy val otherQueries: ScyllaReadJournal =
     PersistenceQuery(other).readJournalFor[ScyllaReadJournal](ScyllaReadJournal.Identifier)
 

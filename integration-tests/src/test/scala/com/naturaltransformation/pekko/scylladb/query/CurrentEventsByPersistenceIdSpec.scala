@@ -56,7 +56,7 @@ class CurrentEventsByPersistenceIdSpec extends ScyllaSpec(EventsByPersistenceIdS
   }
 
   private def withQueriesOf(overrides: String)(test: ScyllaReadJournal => Unit): Unit = {
-    val other = newSystem(overrides)
+    val other = anotherNode(overrides)
     try test(PersistenceQuery(other).readJournalFor[ScyllaReadJournal](ScyllaReadJournal.Identifier))
     finally shutdown(other, duration = 30.seconds)
   }

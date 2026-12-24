@@ -166,7 +166,7 @@ class TagRecoverySpec extends ScyllaSpec(TagRecoverySpec.Config) with TagFixture
       stop(entity)
       loseTagWrites(tag, pid, after = 1)
 
-      val other = newSystem()
+      val other = anotherNode()
       try {
         val moved = start(pid, in = other)
         tagNumbers(tag, pid) shouldBe numbered(1L to 3L)

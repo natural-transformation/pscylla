@@ -51,7 +51,7 @@ class EventsByTagPubSubSpec
     """)
     with TagFixtures {
 
-  private lazy val other: ActorSystem              = newSystem()
+  private lazy val other: ActorSystem              = anotherNode()
   private lazy val otherQueries: ScyllaReadJournal =
     PersistenceQuery(other).readJournalFor[ScyllaReadJournal](ScyllaReadJournal.Identifier)
 
@@ -156,7 +156,7 @@ class EventsByTagPubSubSpec
 
   "A live query without a cluster" must {
     "find events when it polls" in {
-      val alone = newSystem("""
+      val alone = anotherNode("""
         pekko.actor.provider = local
         pekko.persistence.scylladb.query.refresh-interval = 200ms
       """)

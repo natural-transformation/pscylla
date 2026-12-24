@@ -80,21 +80,20 @@ class LiveEventsByTagSpec extends ScyllaSpec(TagFixtures.Patient) with TagFixtur
       }
     }
 
-    "work many times at once" in {
-      val (a, b)   = (newTag(), newTag())
+    "work many times at once, for the same and for other tags" in {
+      val tags     = List(newTag(), newTag())
       val entities = List.fill(3)(start(newPid()))
-      val probes   = List.fill(8)(a) ++ List.fill(8)(b) map { tag =>
-        tag -> queries.eventsByTag(tag, NoOffset).map(_.event).take(9).runWith(Sink.seq)
+      val received = tags.map { tag =>
+        tag -> List.fill(8)(queries.eventsByTag(tag, NoOffset).map(_.event).take(9).runWith(Sink.seq))
       }
-      val events = (1 to 3).flatMap { n =>
-        entities.zipWithIndex.map { case (entity, i) =>
-          persist(entity, Tagged(s"a-$i-$n", Set(a)), Tagged(s"b-$i-$n", Set(b)))
-          s"-$i-$n"
+      (1 to 3).foreach { n =>
+        entities.zipWithIndex.foreach { case (entity, i) =>
+          persist(entity, tags.map(tag => Tagged(s"$tag/$i/$n", Set(tag))): _*)
         }
       }
-      probes.foreach { case (tag, received) =>
-        val prefix = if (tag == a) "a" else "b"
-        received.futureValue should contain theSameElementsAs events.map(prefix + _)
+      received.foreach { case (tag, results) =>
+        val expected = for { i <- 0 to 2; n <- 1 to 3 } yield s"$tag/$i/$n"
+        results.foreach(_.futureValue should contain theSameElementsAs expected)
       }
     }
 

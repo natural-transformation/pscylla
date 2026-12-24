@@ -45,7 +45,7 @@ class FirstEventsByTagSpec
     events.foreach(event => writeTagView(tag, event.sequenceNr, event))
 
   private def withShortTimeout(test: ScyllaReadJournal => Unit): Unit = {
-    val other = newSystem("pekko.persistence.scylladb.events-by-tag.new-persistence-id-scan-timeout = 700ms")
+    val other = anotherNode("pekko.persistence.scylladb.events-by-tag.new-persistence-id-scan-timeout = 700ms")
     try test(PersistenceQuery(other).readJournalFor[ScyllaReadJournal](ScyllaReadJournal.Identifier))
     finally shutdown(other, duration = 30.seconds)
   }

@@ -18,31 +18,47 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import scala.concurrent.duration._
 
-import com.naturaltransformation.pekko.scylladb.TestEntity.Persist
+import com.naturaltransformation.pekko.scylladb.TestEntity.{Persist, PersistAll, Persisted}
 import com.naturaltransformation.pekko.scylladb.schema.JournalSchema
 import com.naturaltransformation.pekko.scylladb.{PluginSettings, ScyllaSpec, TagFixtures}
 
+import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.persistence.journal.Tagged
+import org.apache.pekko.persistence.query.NoOffset
 import org.apache.pekko.testkit.EventFilter
 
-/** What happens when the tables for tags can't be written for a while, although the messages table can. */
+/** What happens when the tables for tags can't be used for a while, although the messages table can. */
 class TagWriteFailuresSpec
     extends ScyllaSpec("""
       pekko.persistence.scylladb.events-by-tag {
         tag-write-timeout = 3s
         scanning-flush-interval = 200ms
         flush-interval = 50ms
+        retries.min-backoff = 100ms
       }
     """)
     with TagFixtures {
 
   private lazy val schema = new JournalSchema(PluginSettings(system))
 
-  /** The database refuses all writes to a table that doesn't exist. The table is empty when it is back. */
+  /** The database refuses to use a table that doesn't exist. The table is empty when it is back. */
   private def without(table: String, create: String)(test: => Unit): Unit = {
     cql(s"DROP TABLE $keyspace.$table")
     try test
     finally cql(create)
+  }
+
+  private def withNode(overrides: String)(test: ActorSystem => Unit): Unit = {
+    val node = anotherNode(s"pekko.persistence.scylladb.events-by-tag { $overrides }")
+    try test(node)
+    finally shutdown(node, duration = 30.seconds)
+  }
+
+  /** Positions of the tag_scanning table are saved some time after the tag writes. This waits until that is done. */
+  private def waitForSavedPositions(in: ActorSystem = system): Unit = {
+    val other = newPid()
+    persist(start(other, in = in), "untagged")
+    eventually(scannedTo(other) shouldBe Some(1))
   }
 
   "An event whose tags can't be written" must {
@@ -64,14 +80,52 @@ class TagWriteFailuresSpec
       tagNumbers(tag, pid) shouldBe numbered(1L to 2L)
       currentEventsOfTag(tag) shouldBe List("1", "2")
     }
+
+    "get its tags without a restart, when that is possible again in time" in {
+      withNode("tag-write-timeout = 25s") { node =>
+        val (pid, tag) = (newPid(), newTag())
+        val entity     = start(pid, in = node)
+        without("tag_views", schema.createTagViews) {
+          EventFilter
+            .warning(pattern = "Writing tags has failed.*")
+            .intercept {
+              entity ! Persist(List(Tagged("1", Set(tag)), Tagged("2", Set(tag))))
+            }(node)
+        }
+        expectMsg(60.seconds, Persisted)
+        tagNumbers(tag, pid) shouldBe numbered(1L to 2L)
+      }
+    }
+  }
+
+  "An event that is refused because the buffer of the tag writer is full" must {
+
+    "stop its actor, and get its tags in the next recovery" in {
+      val (pid, tag) = (newPid(), newTag())
+      // This tag writer waits for more events, and never writes.
+      withNode("max-buffer-size = 5, flush-interval = 1h, tag-write-timeout = 25s") { node =>
+        val busy   = newPid()
+        val entity = start(pid, in = node)
+        start(busy, in = node) ! PersistAll((1 to 5).map(Tagged(_, Set(tag))))
+        eventually(storedMessages(busy) shouldBe 5)
+        expectNoMessage(200.millis) // The tag writer gets the events right after that.
+
+        watch(entity)
+        entity ! PersistAll(List("1", "2", "3").map(Tagged(_, Set(tag))))
+        expectTerminated(entity, 60.seconds)
+        waitForSavedPositions(in = node)
+      }
+      persistTagged(start(pid), Set(tag), "4")
+      tagNumbers(tag, pid) shouldBe numbered(1L to 4L)
+      currentEventsOfTag(tag) shouldBe List("1", "2", "3", "4")
+    }
   }
 
   "A tag whose progress could not be saved" must {
 
     "still get the right numbers after the next recovery" in {
-      val (pid, other, a, b) = (newPid(), newPid(), newTag(), newTag())
-      val entity             = start(pid)
-      val otherEntity        = start(other)
+      val (pid, a, b) = (newPid(), newTag(), newTag())
+      val entity      = start(pid)
       without("tag_write_progress", schema.createTagWriteProgress) {
         // The event is in the tag_views table, so the actor goes on.
         EventFilter.warning(pattern = "Tag progress write has failed.*", occurrences = 1).intercept {
@@ -80,15 +134,31 @@ class TagWriteFailuresSpec
       }
       // The progress of this tag is saved.
       persistTagged(entity, Set(b), "2")
-      // Positions of the tag_scanning table that are saved in the meantime are saved before this one.
-      persist(otherEntity, "untagged")
-      eventually(scannedTo(other) shouldBe Some(1))
+      waitForSavedPositions()
       stop(entity)
 
       persistTagged(start(pid), Set(a, b), "3")
       tagNumbers(a, pid) shouldBe numbered(List(1, 3))
       tagNumbers(b, pid) shouldBe numbered(List(2, 3))
       currentEventsOfTag(a) shouldBe List("1", "3")
+    }
+  }
+
+  "A live query by tag" must {
+
+    "go on after the database has refused its queries" in {
+      val (pid, tag) = (newPid(), newTag())
+      val entity     = start(pid)
+      withProbe(queries.eventsByTag(tag, NoOffset).map(_.event)) { probe =>
+        probe.request(10)
+        persistTagged(entity, Set(tag), "1")
+        probe.expectNext("1")
+        without("tag_views", schema.createTagViews) {
+          EventFilter.warning(pattern = "Query of tag .* failed.*").intercept(())
+        }
+        persistTagged(entity, Set(tag), "2")
+        probe.expectNext("2")
+      }
     }
   }
 }
