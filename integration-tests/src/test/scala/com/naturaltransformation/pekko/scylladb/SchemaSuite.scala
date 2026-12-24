@@ -51,16 +51,19 @@ abstract class SchemaSuite extends JournalSuite {
     finally {
       nodes.foreach(_.terminate())
       nodes.foreach(node => Await.ready(node.whenTerminated, 60.seconds))
-      TestConfig.dropKeyspace(newKeyspace)
+      patiently(TestConfig.dropKeyspace(newKeyspace))
     }
   }
+
+  /** Tries again as long as the server needs too much time for a change of the schema. */
+  private def patiently[T](change: => T): T =
+    eventually(timeout(Span(150, Seconds)), interval(Span(1, Seconds)))(change)
 
   /**
    * Waits until a node can use the plugin. Its first attempts may fail when the server needs very long to create
    * everything. In the end it has to work.
    */
-  def eventuallyUse(node: ActorSystem): Unit =
-    eventually(timeout(Span(150, Seconds)), interval(Span(1, Seconds)))(use(node))
+  def eventuallyUse(node: ActorSystem): Unit = patiently(use(node))
 
   /** Persists events and a snapshot. That needs the tables for events, tags and snapshots. */
   private def use(node: ActorSystem): Unit = {
