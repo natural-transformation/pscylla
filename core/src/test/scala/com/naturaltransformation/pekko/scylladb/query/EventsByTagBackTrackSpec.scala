@@ -121,6 +121,22 @@ class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackS
       events.cancel()
     }
 
+    "not wait for the next poll when a query is in progress" in {
+      val views = newTable()
+      views.add(event("p", 1, bucketsAgo(1, plus = 2.hours)))
+      // the first query is the one for yesterday
+      val queryOfToday = views.holdQuery(2)
+      val overrides    = s"$backTrack\n query.refresh-interval = 1h"
+      val events       = probe(live(views, from = Some(Uuids.startOf(bucketsAgo(1))), overrides = overrides))
+      events.expectNext("p" -> 1L)
+      views.add(event("q", 1, bucketsAgo(1, plus = 1.hour)))
+      val before = views.backTracks.size
+      eventually(views.backTracks.size should be > before + 1)
+      queryOfToday.success(())
+      events.expectNext("q" -> 1L)
+      events.cancel()
+    }
+
     "wait for the events before a delayed one" in {
       val views = newTable()
       val time  = currentTime() - 10000
@@ -190,20 +206,48 @@ class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackS
     }
   }
 
-  "Persistence ids" must {
+  "A persistence id that had no event for a while" must {
+    val shortMemory = s"$backTrack\n events-by-tag.cleanup-old-persistence-ids = 200ms"
 
-    "be forgotten when they have no events for a while" in {
+    /** Waits until the query has cleaned up a few times. It back tracks every 20 ms. */
+    def awaitCleanUp(views: FakeTagViews): Unit = {
+      val before = views.backTracks.size
+      eventually(views.backTracks.size should be > before + 50)
+    }
+
+    "be forgotten" in {
       val views = newTable()
-      val time  = currentTime() - 10000
-      views.add(event("p", 1, time))
-      val overrides = "events-by-tag.cleanup-old-persistence-ids = 100ms"
-      val events    = probe(live(views, overrides = overrides)).expectNext("p" -> 1L)
-      events.expectNoMessage(300.millis)
-      // The query doesn't know any more that it has seen number 1, so it doesn't look for number 2.
-      eventually {
-        views.add(event("p", 3, currentTime()))
-        events.expectNext("p" -> 3L)
-      }
+      val time  = currentTime()
+      views.add(event("p", 1, time - 10000), event("q", 1, time - 1000))
+      val events = probe(live(views, overrides = shortMemory)).expectNext("p" -> 1L, "q" -> 1L)
+      awaitCleanUp(views)
+      // The query doesn't know any more that it has seen number 1 of p, so it doesn't look for number 2.
+      views.add(event("p", 3, currentTime()))
+      events.expectNext("p" -> 3L)
+      events.cancel()
+    }
+
+    "still get its delayed events" in {
+      val views = newTable()
+      val time  = currentTime()
+      views.add(event("p", 1, bucketsAgo(4)), event("p", 2, bucketsAgo(3)), event("q", 1, time - 1000))
+      val events = probe(live(views, overrides = shortMemory)).expectNext("p" -> 1L, "p" -> 2L, "q" -> 1L)
+      awaitCleanUp(views)
+      // The first two events of p are too old to be found again. That must not matter.
+      views.add(event("p", 3, time - 1100))
+      events.expectNext("p" -> 3L)
+      events.cancel()
+    }
+
+    "not get its last events again after downstream was busy for a long time" in {
+      val views = newTable()
+      val time  = currentTime() - 1000
+      views.add((1 to 6).map(n => event("p", n, time + n)): _*)
+      val events = probe(live(views, overrides = shortMemory), demand = 3).expectNextN((1L to 3L).map("p" -> _))
+      // Numbers 4 to 6 wait for demand. So the query stays where it is, and the time that it remembers p passes.
+      awaitCleanUp(views)
+      events.request(1000).expectNextN((4L to 6L).map("p" -> _))
+      events.expectNoMessage(200.millis)
       events.cancel()
     }
   }

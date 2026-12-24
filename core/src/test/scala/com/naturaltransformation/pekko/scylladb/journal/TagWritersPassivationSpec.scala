@@ -140,6 +140,21 @@ class TagWritersPassivationSpec extends TagWriterFixture {
     }
   }
 
+  "Every tag" must {
+
+    "have a writer, whatever its name is" in {
+      val names      = List("red", "", "a/b", "with space", "$tag", "\u00fc\u4e2d")
+      val tables     = TestProbe()
+      val sender     = TestProbe()
+      val settings   = defaultSettings.copy(flushInterval = Duration.Zero)
+      val tagWriters = system.actorOf(TagWriters.props(settings, new FakeTagStorage(tables.ref)))
+      tagWriters.tell(WriteEvents(List(event("p1", 1, tags = names.toSet)), checkActor = false), sender.ref)
+      sender.expectMsg(Done)
+      val written = tables.receiveWhile(messages = names.size * 2) { case write => write }
+      written.collect { case EventsWrite(tag, _) => tag } should contain theSameElementsAs names
+    }
+  }
+
   "A tag writer that has stopped" must {
 
     "only be started again for the next message" in new PassivationSetup {

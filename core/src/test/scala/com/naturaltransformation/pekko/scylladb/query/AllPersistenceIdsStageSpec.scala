@@ -42,7 +42,9 @@ import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 import com.typesafe.config.ConfigFactory
 
 class AllPersistenceIdsStageSpec
-    extends TestKit(ActorSystem("AllPersistenceIdsStageSpec", ConfigFactory.parseString("pekko.test.single-expect-default = 30s")))
+    extends TestKit(
+      ActorSystem("AllPersistenceIdsStageSpec", ConfigFactory.parseString("pekko.test.single-expect-default = 30s"))
+    )
     with AnyWordSpecLike
     with Matchers
     with Eventually

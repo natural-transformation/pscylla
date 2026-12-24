@@ -57,9 +57,9 @@ class PubSubThrottlerSpec extends TagWriterFixture {
     }
 
     "keep the senders of the messages" in {
-      val delegate       = TestProbe()
-      val List(a, b, c)  = List.fill(3)(TestProbe())
-      val throttler      = system.actorOf(PubSubThrottler.props(delegate.ref, interval))
+      val delegate      = TestProbe()
+      val List(a, b, c) = List.fill(3)(TestProbe())
+      val throttler     = system.actorOf(PubSubThrottler.props(delegate.ref, interval))
       List(a, b, b, c).foreach(sender => throttler.tell("hello", sender.ref))
       delegate.expectMsg("hello")
       delegate.lastSender shouldBe a.ref

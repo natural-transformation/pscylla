@@ -20,22 +20,26 @@ import scala.concurrent.duration._
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
-import com.naturaltransformation.pekko.scylladb.journal.TimeBucket
 import com.naturaltransformation.pekko.scylladb.query.FakeTagViews.Failing
 import com.naturaltransformation.pekko.scylladb.util.TimeUuids.ordering
 import org.scalacheck.Gen
 import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 /** Queries when all events arrive in time. */
-class EventsByTagStageSpec extends EventsByTagFixture("EventsByTagStageSpec") with ScalaCheckPropertyChecks {
+class EventsByTagStageSpec
+    extends EventsByTagFixture("EventsByTagStageSpec")
+    with SameDayForWholeTest
+    with ScalaCheckPropertyChecks {
   import ordering.mkOrderingOps
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =
     PropertyCheckConfiguration(minSuccessful = 300)
 
-  /** Times in the past five minutes. Some are at the start of a time bucket, or the same for several persistence ids. */
-  private val times: Gen[Long] =
-    Gen.oneOf(Gen.choose(0L, 300000L), Gen.choose(0L, 30L).map(_ * 10000)).map(bucketsAgo(6) + _)
+  /** Times in five time buckets. Some are at the start of a bucket, or the same for several persistence ids. */
+  private val times: Gen[Long] = {
+    val duration = bucketSize.durationMillis
+    Gen.oneOf(Gen.choose(0L, 5 * duration), Gen.choose(0L, 30L).map(_ * duration / 6)).map(bucketsAgo(6) + _)
+  }
 
   /** The events of up to four persistence ids. */
   private val journals: Gen[Seq[FakeTaggedEvent]] =
@@ -120,11 +124,9 @@ class EventsByTagStageSpec extends EventsByTagFixture("EventsByTagStageSpec") wi
       val views   = newTable()
       val failure = new RuntimeException("no replicas")
       views.add(event("p", 1, currentTime() - 1000), event("p", 2, currentTime() - 900))
-      val from = Uuids.startOf(currentTime() - 2000)
-      // a query that starts at the end of a time bucket has no events in the first one
-      if (!TimeBucket(from, bucketSize).inPast) views.failNext(Failing.SecondPage, failure)
-      else views.afterQuery(1)(views.failNext(Failing.SecondPage, failure))
-      probe(current(views, from = Some(from))).expectNext("p" -> 1L, "p" -> 2L).expectError(failure)
+      views.failNext(Failing.SecondPage, failure)
+      val from = Some(Uuids.startOf(currentTime() - 2000))
+      probe(current(views, from)).expectNext("p" -> 1L, "p" -> 2L).expectError(failure)
     }
 
     "wait for a slow downstream" in {

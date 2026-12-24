@@ -63,9 +63,9 @@ class EventsByTagRandomDelaysSpec extends EventsByTagFixture("EventsByTagRandomD
       for {
         pid <- 1 to 1 + Random.nextInt(5)
         // the time between two events is often shorter than the difference of the clocks
-        gaps  = List.fill(1 + Random.nextInt(8))(Random.nextInt(if (Random.nextBoolean()) 20 else 10000))
-        first = (if (Random.nextInt(3) == 0) bucketsAgo(0) - 5000 else offset - 20000) + Random.nextInt(1000)
-        times = gaps.scanLeft(first)(_ + _).map(time => time + quietTimes.count(_ <= time) * 200)
+        gaps            = List.fill(1 + Random.nextInt(8))(Random.nextInt(if (Random.nextBoolean()) 20 else 10000))
+        first           = (if (Random.nextInt(3) == 0) bucketsAgo(0) - 5000 else offset - 20000) + Random.nextInt(1000)
+        times           = gaps.scanLeft(first)(_ + _).map(time => time + quietTimes.count(_ <= time) * 200)
         (time, number) <- times.filter(_ < end).zip(LazyList.from(1))
       } yield event(s"p$pid", number, time - Random.nextInt(clockDifference), counter = pid)
 
@@ -121,7 +121,9 @@ class EventsByTagRandomDelaysSpec extends EventsByTagFixture("EventsByTagRandomD
 
       forManyScenarios { scenario =>
         val offset = Uuids.startOf(scenario.offset)
-        val known  = expected(wanted(scenario)).map { case (pid, numbers) => pid -> TagPosition(numbers.min - 1, offset) }
+        val known  = expected(wanted(scenario)).map { case (pid, numbers) =>
+          pid -> TagPosition(numbers.min - 1, offset)
+        }
         live(scenario.views, from = Some(offset), known, overrides).take(wanted(scenario).size)
       } { (scenario, delivered) =>
         numbersOf(delivered) shouldBe expected(wanted(scenario))

@@ -18,7 +18,7 @@ package com.naturaltransformation.pekko.scylladb.query
 
 import java.util.UUID
 
-import scala.concurrent.Future
+import scala.concurrent.{ExecutionContext, Future, Promise}
 
 import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, Row}
 
@@ -60,6 +60,7 @@ final class FakeTagViews(bucketSize: BucketSize, cut: Seq[Row] => List[Seq[Row]]
   private var asked         = Vector.empty[Query]
   private var backTrackings = Vector.empty[(UUID, UUID)]
   private var actions       = Map.empty[Int, () => Unit]
+  private var slowQueries   = Map.empty[Int, Promise[Unit]]
   private var failures      = Map.empty[Failing, Throwable]
 
   def add(events: FakeTaggedEvent*): Unit = synchronized(stored ++= events)
@@ -77,6 +78,13 @@ final class FakeTagViews(bucketSize: BucketSize, cut: Seq[Row] => List[Seq[Row]]
    */
   def afterQuery(number: Int)(action: => Unit): Unit = synchronized(actions += number -> (() => action))
 
+  /** The answer to this query only arrives when the test completes the promise. It has the rows of when it was asked. */
+  def holdQuery(number: Int): Promise[Unit] = synchronized {
+    val arrival = Promise[Unit]()
+    slowQueries += number -> arrival
+    arrival
+  }
+
   /** Lets the next request of this kind fail. */
   def failNext(kind: Failing, reason: Throwable): Unit = synchronized(failures += kind -> reason)
 
@@ -86,15 +94,17 @@ final class FakeTagViews(bucketSize: BucketSize, cut: Seq[Row] => List[Seq[Row]]
       .sortBy(event => (event.offset, event.persistenceId, event.number))
       .map(_.row)
     asked :+= Query(bucket, from, to)
+    val arrival = slowQueries.get(asked.size).fold(Future.unit)(_.future)
     actions.get(asked.size).foreach(_())
 
-    (failure(Failing.Events), failure(Failing.SecondPage)) match {
+    val answer = (failure(Failing.Events), failure(Failing.SecondPage)) match {
       case (Some(reason), _)    => Future.failed(reason)
       case (None, Some(reason)) => Future.successful(FakeDb.failingAfter(rows, reason))
       case _                    =>
         val pages = cut(rows)
         Future.successful(FakeDb.pages(pages.head, pages.tail: _*))
     }
+    arrival.flatMap(_ => answer)(ExecutionContext.parasitic)
   }
 
   override def lastPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] = synchronized {

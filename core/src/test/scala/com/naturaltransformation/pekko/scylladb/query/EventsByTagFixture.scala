@@ -25,6 +25,7 @@ import com.datastax.oss.driver.api.core.uuid.Uuids
 import com.typesafe.config.ConfigFactory
 
 import com.naturaltransformation.pekko.scylladb._
+import com.naturaltransformation.pekko.scylladb.journal.TimeBucket
 
 import org.apache.pekko.NotUsed
 import org.apache.pekko.actor.ActorSystem
@@ -62,13 +63,21 @@ abstract class EventsByTagFixture(name: String)
 
   override protected def afterAll(): Unit = shutdown(system)
 
+  // Time buckets are counted from here. So they stay the same when a new one starts during a test.
+  private var startOfTest = currentTime()
+
+  override def withFixture(test: NoArgTest): Outcome = {
+    startOfTest = currentTime()
+    super.withFixture(test)
+  }
+
   def newTable(): FakeTagViews = new FakeTagViews(bucketSize)
 
   def currentTime(): Long = System.currentTimeMillis()
 
-  /** A number of time buckets ago, at the given time after the start of the bucket. */
+  /** A number of time buckets before the test has started, at the given time after the start of the bucket. */
   def bucketsAgo(buckets: Int, plus: FiniteDuration = Duration.Zero): Long =
-    journal.TimeBucket(currentTime(), bucketSize).previous(buckets).key + plus.toMillis
+    TimeBucket(startOfTest, bucketSize).previous(buckets).key + plus.toMillis
 
   /** @param counter orders events of the same millisecond, from 1 to 127 */
   def event(pid: PersistenceId, number: TagPidSequenceNr, time: Long, counter: Int = 1): FakeTaggedEvent = {
@@ -139,8 +148,9 @@ trait SameDayForWholeTest extends EventsByTagFixture {
   override val bucketSize: BucketSize = Day
 
   override def withFixture(test: NoArgTest): Outcome = {
-    def today = bucketsAgo(0) + 60000 to bucketsAgo(-1) - 120000
-    awaitCond(today.contains(currentTime()), max = 5.minutes, interval = 1.second, "It is still midnight.")
+    // a minute after midnight, and two minutes before the next one
+    def isQuiet = TimeBucket(currentTime() - 60000, Day) == TimeBucket(currentTime() + 120000, Day)
+    awaitCond(isQuiet, max = 5.minutes, interval = 1.second, "It is still midnight.")
     super.withFixture(test)
   }
 }
