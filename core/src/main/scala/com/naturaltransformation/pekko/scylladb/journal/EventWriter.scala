@@ -11,12 +11,12 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters._
 
-import com.datastax.oss.driver.api.core.cql.{ BatchStatement, BatchType, BoundStatement, PreparedStatement, Statement }
+import com.datastax.oss.driver.api.core.cql.{BatchStatement, BatchType, BoundStatement, PreparedStatement, Statement}
 
-import com.naturaltransformation.pekko.scylladb.{ FutureDone, FutureUnit }
+import com.naturaltransformation.pekko.scylladb.{FutureDone, FutureUnit}
 import com.naturaltransformation.pekko.scylladb.journal.Partitions.partitionNr
 import com.naturaltransformation.pekko.scylladb.serialization.PayloadSerialization
 import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
@@ -25,11 +25,12 @@ import org.apache.pekko.Done
 
 /** INTERNAL API: writes events to the messages table. */
 private[scylladb] final class EventWriter(
-    session: ScyllaSession,
-    statements: JournalStatements,
-    settings: JournalSettings)(implicit ec: ExecutionContext) {
+  session: ScyllaSession,
+  statements: JournalStatements,
+  settings: JournalSettings
+)(implicit ec: ExecutionContext) {
 
-  private val insertMessage = session.prepareOnce(statements.insertMessage)
+  private val insertMessage       = session.prepareOnce(statements.insertMessage)
   private val insertPersistenceId = session.prepareOnce(statements.insertIntoAllPersistenceIds)
 
   // A batch must not span more than two partitions, see Partitions. Smaller batches than a partition never do.
@@ -51,21 +52,22 @@ private[scylladb] final class EventWriter(
     val partition = partitionNr(events.last.sequenceNr, settings.targetPartitionSize)
     require(
       partition - partitionNr(events.head.sequenceNr, settings.targetPartitionSize) <= 1,
-      "Do not support AtomicWrites that span 3 partitions. Keep AtomicWrites <= max partition size.")
+      "Do not support AtomicWrites that span 3 partitions. Keep AtomicWrites <= max partition size."
+    )
     for {
       // The first event also goes into the all_persistence_ids table, which is used by the persistenceIds query.
       _ <- if (settings.supportAllPersistenceIds && events.head.sequenceNr == 1L)
-        registerPersistenceId(events.head.persistenceId)
-      else FutureDone
-      ps <- insertMessage.futureResult()
+             registerPersistenceId(events.head.persistenceId)
+           else FutureDone
+      ps       <- insertMessage.futureResult()
       statement = events.map(bind(ps, partition, _)) match {
-        case Seq(single) => single.setExecutionProfileName(settings.writeProfile): Statement[?]
-        // All rows are in the same partition, so an unlogged batch is atomic.
-        case several =>
-          BatchStatement
-            .newInstance(BatchType.UNLOGGED, several: _*)
-            .setExecutionProfileName(settings.writeProfile)
-      }
+                    case Seq(single) => single.setExecutionProfileName(settings.writeProfile): Statement[?]
+                    // All rows are in the same partition, so an unlogged batch is atomic.
+                    case several =>
+                      BatchStatement
+                        .newInstance(BatchType.UNLOGGED, several: _*)
+                        .setExecutionProfileName(settings.writeProfile)
+                  }
       _ <- session.executeWrite(statement)
     } yield ()
   }

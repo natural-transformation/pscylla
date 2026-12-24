@@ -11,9 +11,9 @@
 
 package com.naturaltransformation.pekko.scylladb.session
 
-import java.util.concurrent.{ CompletableFuture, CompletionStage }
+import java.util.concurrent.{CompletableFuture, CompletionStage}
 
-import com.datastax.oss.driver.api.core.config.{ DriverConfig, DriverConfigLoader }
+import com.datastax.oss.driver.api.core.config.{DriverConfig, DriverConfigLoader}
 import com.datastax.oss.driver.api.core.context.DriverContext
 import com.datastax.oss.driver.internal.core.config.typesafe.TypesafeDriverConfig
 import com.typesafe.config.Config

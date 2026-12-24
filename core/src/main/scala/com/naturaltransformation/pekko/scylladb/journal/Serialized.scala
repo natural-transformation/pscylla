@@ -17,15 +17,16 @@ import com.naturaltransformation.pekko.scylladb.serialization.SerializedPayload
 
 /** INTERNAL API: an event in its serialized form, with everything that is stored along with it. */
 private[scylladb] final case class Serialized(
-    persistenceId: String,
-    sequenceNr: Long,
-    event: SerializedPayload,
-    tags: Set[String],
-    eventAdapterManifest: String,
-    writerUuid: String,
-    meta: Option[SerializedPayload],
-    timeUuid: UUID,
-    timeBucket: TimeBucket) {
+  persistenceId: String,
+  sequenceNr: Long,
+  event: SerializedPayload,
+  tags: Set[String],
+  eventAdapterManifest: String,
+  writerUuid: String,
+  meta: Option[SerializedPayload],
+  timeUuid: UUID,
+  timeBucket: TimeBucket
+) {
   // never log the payload
   override def toString: String = s"Serialized($persistenceId, $sequenceNr, $timeBucket)"
 }

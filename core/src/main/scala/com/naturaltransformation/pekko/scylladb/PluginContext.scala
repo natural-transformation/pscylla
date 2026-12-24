@@ -20,7 +20,7 @@ import scala.concurrent.ExecutionContext
 
 import com.naturaltransformation.pekko.scylladb.journal.JournalStatements
 import com.naturaltransformation.pekko.scylladb.schema.SchemaCreation
-import com.naturaltransformation.pekko.scylladb.session.{ ScyllaSession, ScyllaSessionRegistry }
+import com.naturaltransformation.pekko.scylladb.session.{ScyllaSession, ScyllaSessionRegistry}
 
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.event.Logging
@@ -41,7 +41,7 @@ private[scylladb] final class PluginContext(system: ActorSystem, val configPath:
 
   val session: ScyllaSession = {
     implicit val ec: ExecutionContext = ExecutionContext.parasitic
-    val log = Logging(system, classOf[ScyllaSession])
+    val log                           = Logging(system, classOf[ScyllaSession])
     ScyllaSessionRegistry(system).sessionFor(configPath, SchemaCreation.createAll(settings, log))
   }
 }

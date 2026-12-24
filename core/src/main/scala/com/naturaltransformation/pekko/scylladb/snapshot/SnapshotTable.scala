@@ -11,35 +11,36 @@
 
 package com.naturaltransformation.pekko.scylladb.snapshot
 
-import java.lang.{ Integer => JInt, Long => JLong }
+import java.lang.{Integer => JInt, Long => JLong}
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 
-import com.datastax.oss.driver.api.core.cql.{ BatchStatement, BatchType, BoundStatement, Row, Statement }
+import com.datastax.oss.driver.api.core.cql.{BatchStatement, BatchType, BoundStatement, Row, Statement}
 
-import com.naturaltransformation.pekko.scylladb.serialization.{ PayloadSerialization, SerializedPayload }
+import com.naturaltransformation.pekko.scylladb.serialization.{PayloadSerialization, SerializedPayload}
 import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
 
 import org.apache.pekko.actor.ActorSystem
-import org.apache.pekko.persistence.{ SelectedSnapshot, SnapshotMetadata, SnapshotSelectionCriteria }
+import org.apache.pekko.persistence.{SelectedSnapshot, SnapshotMetadata, SnapshotSelectionCriteria}
 import org.apache.pekko.stream.Materializer
-import org.apache.pekko.stream.scaladsl.{ Sink, Source }
-import org.apache.pekko.{ Done, NotUsed }
+import org.apache.pekko.stream.scaladsl.{Sink, Source}
+import org.apache.pekko.{Done, NotUsed}
 
 /** INTERNAL API: reads and writes the snapshots table. */
 private[scylladb] final class SnapshotTable(system: ActorSystem, session: ScyllaSession, settings: SnapshotSettings)(
-    implicit ec: ExecutionContext) {
+  implicit ec: ExecutionContext
+) {
 
   private implicit val materializer: Materializer = Materializer.matFromSystem(system)
-  private val statements = new SnapshotStatements(settings)
-  private val payloads = new PayloadSerialization(system)
+  private val statements                          = new SnapshotStatements(settings)
+  private val payloads                            = new PayloadSerialization(system)
 
-  private val insertSnapshot = session.prepareOnce(statements.insertSnapshot)
-  private val selectSnapshot = session.prepareOnce(statements.selectSnapshot)
-  private val selectMetadata = session.prepareOnce(statements.selectMetadata)
+  private val insertSnapshot          = session.prepareOnce(statements.insertSnapshot)
+  private val selectSnapshot          = session.prepareOnce(statements.selectSnapshot)
+  private val selectMetadata          = session.prepareOnce(statements.selectMetadata)
   private val selectMetadataWithLimit = session.prepareOnce(statements.selectMetadataWithLimit)
-  private val deleteSnapshot = session.prepareOnce(statements.deleteSnapshot)
-  private val deleteSnapshotsBetween = session.prepareOnce(statements.deleteSnapshotsBetween)
+  private val deleteSnapshot          = session.prepareOnce(statements.deleteSnapshot)
+  private val deleteSnapshotsBetween  = session.prepareOnce(statements.deleteSnapshotsBetween)
 
   // Many deletes in one batch exceed the maximum size of a batch.
   private val maxDeletesInBatch = 100
@@ -53,27 +54,28 @@ private[scylladb] final class SnapshotTable(system: ActorSystem, session: Scylla
   def save(metadata: SnapshotMetadata, snapshot: Any): Future[Done] =
     for {
       payload <- payloads.serialize(snapshot)
-      ps <- insertSnapshot.futureResult()
+      ps      <- insertSnapshot.futureResult()
       required = ps
-        .bind()
-        .setString("persistence_id", metadata.persistenceId)
-        .setLong("sequence_nr", metadata.sequenceNr)
-        .setLong("timestamp", metadata.timestamp)
-        .setInt("ser_id", payload.serId)
-        .setString("ser_manifest", payload.serManifest)
-        .setByteBuffer("snapshot_data", payload.bytes)
+                   .bind()
+                   .setString("persistence_id", metadata.persistenceId)
+                   .setLong("sequence_nr", metadata.sequenceNr)
+                   .setLong("timestamp", metadata.timestamp)
+                   .setInt("ser_id", payload.serId)
+                   .setString("ser_manifest", payload.serManifest)
+                   .setByteBuffer("snapshot_data", payload.bytes)
       statement = payloads
-        .serializeMetadata(metadata.metadata)
-        .fold(required)(PayloadSerialization.bindMetadata(required, _))
+                    .serializeMetadata(metadata.metadata)
+                    .fold(required)(PayloadSerialization.bindMetadata(required, _))
       _ <- execute(statement)
     } yield Done
 
   /** The snapshot itself. It can be missing, because the metadata and the snapshot are read one after the other. */
   def load(metadata: SnapshotMetadata): Future[Option[SelectedSnapshot]] =
     for {
-      ps <- selectSnapshot.futureResult()
+      ps  <- selectSnapshot.futureResult()
       row <- session.selectOne(
-        ps.bind(metadata.persistenceId, metadata.sequenceNr: JLong).setExecutionProfileName(settings.readProfile))
+               ps.bind(metadata.persistenceId, metadata.sequenceNr: JLong).setExecutionProfileName(settings.readProfile)
+             )
       snapshot <- row.fold(Future.successful(Option.empty[SelectedSnapshot]))(deserialize(metadata, _).map(Some(_)))
     } yield snapshot
 
@@ -82,10 +84,11 @@ private[scylladb] final class SnapshotTable(system: ActorSystem, session: Scylla
     if (hasTimestamp(criteria)) selectAll(persistenceId, criteria).take(limit.toLong).runWith(Sink.seq)
     else
       for {
-        ps <- selectMetadataWithLimit.futureResult()
+        ps   <- selectMetadataWithLimit.futureResult()
         rows <- session.selectAll(
-          ps.bind(persistenceId, criteria.maxSequenceNr: JLong, criteria.minSequenceNr: JLong, limit: JInt)
-            .setExecutionProfileName(settings.readProfile))
+                  ps.bind(persistenceId, criteria.maxSequenceNr: JLong, criteria.minSequenceNr: JLong, limit: JInt)
+                    .setExecutionProfileName(settings.readProfile)
+                )
       } yield rows.map(metadataOf)
 
   /** Same as `select`, without a limit. */
@@ -95,7 +98,8 @@ private[scylladb] final class SnapshotTable(system: ActorSystem, session: Scylla
       .flatMapConcat { ps =>
         session.select(
           ps.bind(persistenceId, criteria.maxSequenceNr: JLong, criteria.minSequenceNr: JLong)
-            .setExecutionProfileName(settings.readProfile))
+            .setExecutionProfileName(settings.readProfile)
+        )
       }
       .map(metadataOf)
       // The query has already selected by sequence number. The timestamp is not part of the key.

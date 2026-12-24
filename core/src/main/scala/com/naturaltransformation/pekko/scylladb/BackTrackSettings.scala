@@ -35,11 +35,12 @@ import com.naturaltransformation.pekko.scylladb.BackTrackSettings._
  * @param longPeriod How far to back track for the long interval
  */
 private[scylladb] final case class BackTrackSettings(
-    metadataCleanupInterval: Option[FiniteDuration],
-    interval: Option[FiniteDuration],
-    period: Period,
-    longInterval: Option[FiniteDuration],
-    longPeriod: Period) {
+  metadataCleanupInterval: Option[FiniteDuration],
+  interval: Option[FiniteDuration],
+  period: Period,
+  longInterval: Option[FiniteDuration],
+  longPeriod: Period
+) {
 
   validatePeriod(period, "period")
   validatePeriod(longPeriod, "long-period")
@@ -49,7 +50,8 @@ private[scylladb] final case class BackTrackSettings(
     (interval, longInterval) match {
       case (None, Some(_)) =>
         throw new IllegalArgumentException(
-          "interval must be enabled to use long-interval. If you want a single interval just set interval, not long-interval")
+          "interval must be enabled to use long-interval. If you want a single interval just set interval, not long-interval"
+        )
       case (Some(i), Some(li)) => require(i < li, "interval must be smaller than long-interval")
       case _                   =>
     }
@@ -78,6 +80,6 @@ private[scylladb] final case class BackTrackSettings(
 
 private[scylladb] object BackTrackSettings {
   sealed trait Period
-  case object Max extends Period
+  case object Max                                  extends Period
   final case class Fixed(duration: FiniteDuration) extends Period
 }

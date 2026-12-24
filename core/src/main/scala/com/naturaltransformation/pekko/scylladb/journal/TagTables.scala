@@ -11,19 +11,19 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
-import java.lang.{ Long => JLong }
+import java.lang.{Long => JLong}
 import java.util.UUID
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 
-import com.datastax.oss.driver.api.core.cql.{ BatchStatement, BatchType, BoundStatement, PreparedStatement, Statement }
+import com.datastax.oss.driver.api.core.cql.{BatchStatement, BatchType, BoundStatement, PreparedStatement, Statement}
 
 import com.naturaltransformation.pekko.scylladb.serialization.PayloadSerialization
 import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
-import com.naturaltransformation.pekko.scylladb.{ PersistenceId, SequenceNr, Tag, TagPidSequenceNr }
+import com.naturaltransformation.pekko.scylladb.{PersistenceId, SequenceNr, Tag, TagPidSequenceNr}
 
 import org.apache.pekko.stream.scaladsl.Source
-import org.apache.pekko.{ Done, NotUsed }
+import org.apache.pekko.{Done, NotUsed}
 
 /**
  * INTERNAL API: how far the events of a persistence id have been written to the tag_views table for one tag.
@@ -32,9 +32,10 @@ import org.apache.pekko.{ Done, NotUsed }
  * @param tagPidSequenceNr number of that event within the tag
  */
 private[scylladb] final case class TagProgress(
-    persistenceId: PersistenceId,
-    sequenceNr: SequenceNr,
-    tagPidSequenceNr: TagPidSequenceNr)
+  persistenceId: PersistenceId,
+  sequenceNr: SequenceNr,
+  tagPidSequenceNr: TagPidSequenceNr
+)
 
 /** INTERNAL API: what the tag writers need from the database. */
 private[scylladb] trait TagStorage {
@@ -50,18 +51,19 @@ private[scylladb] trait TagStorage {
 
 /** INTERNAL API: reads and writes the tables of events by tag. */
 private[scylladb] final class TagTables(
-    session: ScyllaSession,
-    statements: JournalStatements,
-    writeProfile: String,
-    readProfile: String)(implicit ec: ExecutionContext)
+  session: ScyllaSession,
+  statements: JournalStatements,
+  writeProfile: String,
+  readProfile: String
+)(implicit ec: ExecutionContext)
     extends TagStorage {
 
-  private val insertTagView = session.prepareOnce(statements.insertTagView)
+  private val insertTagView     = session.prepareOnce(statements.insertTagView)
   private val insertTagProgress = session.prepareOnce(statements.insertTagProgress)
   private val insertTagScanning = session.prepareOnce(statements.insertTagScanning)
   private val selectTagProgress = session.prepareOnce(statements.selectTagProgressForPersistenceId)
   private val selectTagScanning = session.prepareOnce(statements.selectTagScanningForPersistenceId)
-  private val deleteTagView = session.prepareOnce(statements.deleteTagView)
+  private val deleteTagView     = session.prepareOnce(statements.deleteTagView)
 
   /** Prepares the statements of the journal, to be ready for the first write and recovery. */
   def initialize(): Unit =
@@ -77,12 +79,8 @@ private[scylladb] final class TagTables(
   override def writeProgress(tag: Tag, progress: TagProgress, offset: UUID): Future[Done] =
     insertTagProgress.futureResult().flatMap { ps =>
       execute(
-        ps.bind(
-          progress.persistenceId,
-          tag,
-          progress.sequenceNr: JLong,
-          progress.tagPidSequenceNr: JLong,
-          offset))
+        ps.bind(progress.persistenceId, tag, progress.sequenceNr: JLong, progress.tagPidSequenceNr: JLong, offset)
+      )
     }
 
   override def writeScanning(persistenceId: PersistenceId, sequenceNr: SequenceNr): Future[Done] =
@@ -91,16 +89,16 @@ private[scylladb] final class TagTables(
   /** The progress of every tag that the persistence id has used. That are not many, so it is fine to collect them. */
   def readProgress(persistenceId: PersistenceId): Future[Map[Tag, TagProgress]] =
     for {
-      ps <- selectTagProgress.futureResult()
+      ps   <- selectTagProgress.futureResult()
       rows <- session.selectAll(ps.bind(persistenceId).setExecutionProfileName(readProfile))
     } yield rows.map { row =>
       row.getString("tag") ->
-      TagProgress(persistenceId, row.getLong("sequence_nr"), row.getLong("tag_pid_sequence_nr"))
+        TagProgress(persistenceId, row.getLong("sequence_nr"), row.getLong("tag_pid_sequence_nr"))
     }.toMap
 
   def readScanning(persistenceId: PersistenceId): Future[Option[SequenceNr]] =
     for {
-      ps <- selectTagScanning.futureResult()
+      ps  <- selectTagScanning.futureResult()
       row <- session.selectOne(ps.bind(persistenceId).setExecutionProfileName(readProfile))
     } yield row.map(_.getLong("sequence_nr"))
 
@@ -112,11 +110,12 @@ private[scylladb] final class TagTables(
       .map(_.getString("tag"))
 
   def deleteEvent(
-      tag: Tag,
-      bucket: TimeBucket,
-      offset: UUID,
-      persistenceId: PersistenceId,
-      tagPidSequenceNr: TagPidSequenceNr): Future[Done] =
+    tag: Tag,
+    bucket: TimeBucket,
+    offset: UUID,
+    persistenceId: PersistenceId,
+    tagPidSequenceNr: TagPidSequenceNr
+  ): Future[Done] =
     deleteTagView.futureResult().flatMap { ps =>
       execute(ps.bind(tag, bucket.key: JLong, offset, persistenceId, tagPidSequenceNr: JLong))
     }
@@ -132,14 +131,16 @@ private[scylladb] final class TagTables(
   def truncateAll(): Future[Done] =
     Future
       .traverse(List(statements.truncateTagViews, statements.truncateTagProgress, statements.truncateTagScanning))(
-        prepareAndExecute(_))
+        prepareAndExecute(_)
+      )
       .map(_ => Done)
 
   private def bindEvent(
-      ps: PreparedStatement,
-      tag: Tag,
-      event: Serialized,
-      tagPidSequenceNr: TagPidSequenceNr): BoundStatement = {
+    ps: PreparedStatement,
+    tag: Tag,
+    event: Serialized,
+    tagPidSequenceNr: TagPidSequenceNr
+  ): BoundStatement = {
     val required = ps
       .bind()
       .setString("tag_name", tag)

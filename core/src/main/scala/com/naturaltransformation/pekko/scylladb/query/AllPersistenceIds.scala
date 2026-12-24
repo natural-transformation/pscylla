@@ -22,7 +22,7 @@ import org.apache.pekko.stream.scaladsl.Source
 
 /** INTERNAL API: reads all persistence ids. */
 private[scylladb] final class AllPersistenceIds(plugin: PluginContext)(implicit ec: ExecutionContext) {
-  import plugin.{ session, statements }
+  import plugin.{session, statements}
   private val settings = plugin.settings.querySettings
 
   private val selectPersistenceIds = statements.selectAllPersistenceIds
@@ -39,7 +39,9 @@ private[scylladb] final class AllPersistenceIds(plugin: PluginContext)(implicit 
     else
       Source.failed(
         new IllegalStateException(
-          "persistenceIds queries are disabled with configuration support-all-persistence-ids=off"))
+          "persistenceIds queries are disabled with configuration support-all-persistence-ids=off"
+        )
+      )
 
   private def query(statement: String, refreshInterval: Option[FiniteDuration]): Source[String, NotUsed] =
     Source
@@ -49,6 +51,8 @@ private[scylladb] final class AllPersistenceIds(plugin: PluginContext)(implicit 
           () =>
             session.prepare(statement).flatMap { ps =>
               session.firstPage(ps.bind().setExecutionProfileName(settings.readProfile))
-            }))
+            }
+        )
+      )
       .withAttributes(ActorAttributes.dispatcher(settings.pluginDispatcher))
 }

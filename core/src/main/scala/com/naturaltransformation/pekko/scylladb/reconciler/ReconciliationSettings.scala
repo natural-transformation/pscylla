@@ -14,7 +14,7 @@ package com.naturaltransformation.pekko.scylladb.reconciler
 import com.typesafe.config.Config
 
 final class ReconciliationSettings(config: Config) {
-  val readProfile: String = config.getString("read-profile")
-  val writeProfile: String = config.getString("write-profile")
+  val readProfile: String    = config.getString("read-profile")
+  val writeProfile: String   = config.getString("write-profile")
   val pluginLocation: String = config.getString("plugin-location")
 }

@@ -11,30 +11,31 @@
 
 package com.naturaltransformation.pekko.scylladb.query
 
-import java.lang.{ Long => JLong }
+import java.lang.{Long => JLong}
 import java.util.UUID
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 
-import com.datastax.oss.driver.api.core.cql.{ AsyncResultSet, Row }
+import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, Row}
 
 import com.naturaltransformation.pekko.scylladb._
-import com.naturaltransformation.pekko.scylladb.journal.{ JournalStatements, TimeBucket }
+import com.naturaltransformation.pekko.scylladb.journal.{JournalStatements, TimeBucket}
 import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
 
 import org.apache.pekko.NotUsed
-import org.apache.pekko.actor.{ ActorSystem, Scheduler }
+import org.apache.pekko.actor.{ActorSystem, Scheduler}
 import org.apache.pekko.event.Logging
 import org.apache.pekko.stream.Materializer
 import org.apache.pekko.stream.scaladsl.Source
 
 /** INTERNAL API: a row of the tag_views table. */
 private[scylladb] final case class TagViewRow(
-    persistenceId: PersistenceId,
-    sequenceNr: SequenceNr,
-    offset: UUID,
-    tagPidSequenceNr: TagPidSequenceNr,
-    row: Row) {
+  persistenceId: PersistenceId,
+  sequenceNr: SequenceNr,
+  offset: UUID,
+  tagPidSequenceNr: TagPidSequenceNr,
+  row: Row
+) {
   // don't include row
   override def toString: String =
     s"pid: $persistenceId, sequenceNr: $sequenceNr, offset: $offset, tagPidSequenceNr: $tagPidSequenceNr"
@@ -47,7 +48,8 @@ private[scylladb] object TagViewRow {
       row.getLong("sequence_nr"),
       row.getUuid("timestamp"),
       row.getLong("tag_pid_sequence_nr"),
-      row)
+      row
+    )
 }
 
 /** INTERNAL API: the position of a persistence id within a tag. */
@@ -65,18 +67,19 @@ private[scylladb] trait TagViewReader {
 
 /** INTERNAL API: reads the tag_views table. */
 private[scylladb] final class TagViews(
-    system: ActorSystem,
-    session: ScyllaSession,
-    statements: JournalStatements,
-    settings: EventsByTagSettings,
-    readProfile: String)(implicit ec: ExecutionContext)
+  system: ActorSystem,
+  session: ScyllaSession,
+  statements: JournalStatements,
+  settings: EventsByTagSettings,
+  readProfile: String
+)(implicit ec: ExecutionContext)
     extends TagViewReader {
 
-  private val log = Logging(system, classOf[TagViews])
-  private implicit val scheduler: Scheduler = system.scheduler
+  private val log                                 = Logging(system, classOf[TagViews])
+  private implicit val scheduler: Scheduler       = system.scheduler
   private implicit val materializer: Materializer = Materializer.matFromSystem(system)
 
-  private val selectEvents = session.prepareOnce(statements.selectEventsByTag)
+  private val selectEvents      = session.prepareOnce(statements.selectEventsByTag)
   private val selectSequenceNrs = session.prepareOnce(statements.selectTagSequenceNrs)
 
   /** Prepares the statements, to be ready for the first query. */
@@ -89,11 +92,13 @@ private[scylladb] final class TagViews(
       onFailure = (attempt, reason, nextRetry) =>
         log.warning(
           "Query of tag [{}] failed. {} from offset: {} to offset: {}. " +
-          s"Attempt $attempt. Next retry in: ${nextRetry.toCoarsest}. Reason: $reason",
+            s"Attempt $attempt. Next retry in: ${nextRetry.toCoarsest}. Reason: $reason",
           tag,
           bucket,
           formatOffset(from),
-          formatOffset(to))) { () =>
+          formatOffset(to)
+        )
+    ) { () =>
       selectEvents.futureResult().flatMap { ps =>
         session.firstPage(ps.bind(tag, bucket.key: JLong, from, to).setExecutionProfileName(readProfile))
       }
@@ -107,10 +112,10 @@ private[scylladb] final class TagViews(
     scan(tag, from, to)((position, known) => position.tagPidSequenceNr < known.tagPidSequenceNr)
 
   private def scan(tag: Tag, from: UUID, to: UUID)(
-      isBetter: (TagPosition, TagPosition) => Boolean): Future[Map[PersistenceId, TagPosition]] =
-    positions(tag, from, to).runFold(Map.empty[PersistenceId, TagPosition]) {
-      case (best, (pid, position)) =>
-        if (best.get(pid).forall(isBetter(position, _))) best.updated(pid, position) else best
+    isBetter: (TagPosition, TagPosition) => Boolean
+  ): Future[Map[PersistenceId, TagPosition]] =
+    positions(tag, from, to).runFold(Map.empty[PersistenceId, TagPosition]) { case (best, (pid, position)) =>
+      if (best.get(pid).forall(isBetter(position, _))) best.updated(pid, position) else best
     }
 
   /**

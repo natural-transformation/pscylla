@@ -22,8 +22,7 @@ import org.apache.pekko.persistence.CapabilityFlag
 import org.apache.pekko.persistence.snapshot.SnapshotStoreSpec
 
 /** Runs the compatibility tests of Pekko Persistence. */
-class ScyllaSnapshotStoreTckSpec private (keyspace: String)
-    extends SnapshotStoreSpec(JournalTck.config(keyspace, "")) {
+class ScyllaSnapshotStoreTckSpec private (keyspace: String) extends SnapshotStoreSpec(JournalTck.config(keyspace, "")) {
 
   def this() = this(TestConfig.uniqueKeyspace(classOf[ScyllaSnapshotStoreTckSpec]))
 

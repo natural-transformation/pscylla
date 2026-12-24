@@ -21,7 +21,7 @@ final class ScyllaReadJournalProvider(system: ExtendedActorSystem, config: Confi
     extends ReadJournalProvider {
 
   private val scalaJournal = new scaladsl.ScyllaReadJournal(system, configPath)
-  private val javaJournal = new javadsl.ScyllaReadJournal(scalaJournal)
+  private val javaJournal  = new javadsl.ScyllaReadJournal(scalaJournal)
 
   override def scaladslReadJournal(): scaladsl.ScyllaReadJournal = scalaJournal
 

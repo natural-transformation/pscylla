@@ -20,7 +20,7 @@ import com.datastax.oss.driver.api.core.uuid.Uuids
 import com.naturaltransformation.pekko.scylladb.journal.TimeBucket
 import com.naturaltransformation.pekko.scylladb.query.MissingEventsSearch._
 import com.naturaltransformation.pekko.scylladb.util.TimeUuids
-import com.naturaltransformation.pekko.scylladb.{ BucketSize, PersistenceId, TagPidSequenceNr }
+import com.naturaltransformation.pekko.scylladb.{BucketSize, PersistenceId, TagPidSequenceNr}
 
 /**
  * INTERNAL API: a search for events of a tag that the query has not seen.
@@ -41,16 +41,17 @@ import com.naturaltransformation.pekko.scylladb.{ BucketSize, PersistenceId, Tag
  * @param optionalDeadline until when to look for the optional events
  */
 private[scylladb] final case class MissingEventsSearch(
-    found: List[TagViewRow],
-    from: UUID,
-    to: UUID,
-    bucket: TimeBucket,
-    required: Numbers,
-    optional: Numbers,
-    positions: Map[PersistenceId, TagPosition],
-    continueFrom: UUID,
-    requiredDeadline: Deadline,
-    optionalDeadline: Deadline) {
+  found: List[TagViewRow],
+  from: UUID,
+  to: UUID,
+  bucket: TimeBucket,
+  required: Numbers,
+  optional: Numbers,
+  positions: Map[PersistenceId, TagPosition],
+  continueFrom: UUID,
+  requiredDeadline: Deadline,
+  optionalDeadline: Deadline
+) {
 
   /** Takes the event if it is one of those that are searched. */
   def lookAt(event: TagViewRow): MissingEventsSearch = {
@@ -69,14 +70,16 @@ private[scylladb] final case class MissingEventsSearch(
   /** Call this when both buckets have been searched. The search goes on from the start, unless it has an outcome. */
   def afterBothBuckets: MissingEventsSearch = {
     // An optional event must exist after all, when one with a lower number has been found.
-    val lowestFound = found.groupMapReduce(_.persistenceId)(_.tagPidSequenceNr)(math.min)
+    val lowestFound       = found.groupMapReduce(_.persistenceId)(_.tagPidSequenceNr)(math.min)
     val (exist, mayExist) = optional.toList.flatMap { case (pid, numbers) => numbers.map(pid -> _) }.partition {
       case (pid, number) => lowestFound.get(pid).exists(number > _)
     }
     copy(
       bucket = firstBucket,
-      required = exist.foldLeft(required) { case (all, (pid, n)) => all.updated(pid, all.getOrElse(pid, Set.empty) + n) },
-      optional = mayExist.groupMap(_._1)(_._2).map { case (pid, numbers) => pid -> numbers.toSet })
+      required =
+        exist.foldLeft(required) { case (all, (pid, n)) => all.updated(pid, all.getOrElse(pid, Set.empty) + n) },
+      optional = mayExist.groupMap(_._1)(_._2).map { case (pid, numbers) => pid -> numbers.toSet }
+    )
   }
 
   /** What to do now. `None` means that the search is not over. */
@@ -94,7 +97,8 @@ private[scylladb] final case class MissingEventsSearch(
   private def firstBucket: TimeBucket = TimeBucket(to, bucket.bucketSize)
 
   // don't include the events
-  override def toString: String = s"MissingEventsSearch($bucket from=$from to=$to required=$required optional=$optional)"
+  override def toString: String =
+    s"MissingEventsSearch($bucket from=$from to=$to required=$required optional=$optional)"
 }
 
 private[scylladb] object MissingEventsSearch {
@@ -104,7 +108,7 @@ private[scylladb] object MissingEventsSearch {
 
   sealed trait Outcome
   case object Finished extends Outcome
-  case object Failed extends Outcome
+  case object Failed   extends Outcome
 
   private val deliveryOrder: Ordering[(UUID, TagPidSequenceNr)] =
     Ordering.Tuple2(TimeUuids.ordering, Ordering.Long)
@@ -117,12 +121,13 @@ private[scylladb] object MissingEventsSearch {
 
   /** Searches for the events before `event`, starting with number `first`. `event` is delivered after them. */
   def before(
-      event: TagViewRow,
-      first: TagPidSequenceNr,
-      mustExist: Boolean,
-      from: UUID,
-      bucketSize: BucketSize,
-      deadline: Deadline): MissingEventsSearch = {
+    event: TagViewRow,
+    first: TagPidSequenceNr,
+    mustExist: Boolean,
+    from: UUID,
+    bucketSize: BucketSize,
+    deadline: Deadline
+  ): MissingEventsSearch = {
     val numbers = Map(event.persistenceId -> (first until event.tagPidSequenceNr).toSet)
     MissingEventsSearch(
       found = List(event),
@@ -134,7 +139,8 @@ private[scylladb] object MissingEventsSearch {
       Map(event.persistenceId -> TagPosition(event.tagPidSequenceNr, event.offset)),
       continueFrom = event.offset,
       deadline,
-      deadline)
+      deadline
+    )
   }
 
   /**
@@ -147,16 +153,17 @@ private[scylladb] object MissingEventsSearch {
    * @param query offset where the query is. It goes on from there, so that it doesn't skip events.
    */
   def delayed(
-      last: Map[PersistenceId, TagPosition],
-      known: Map[PersistenceId, TagPosition],
-      allMustExist: Boolean,
-      waiting: List[TagViewRow],
-      from: UUID,
-      query: UUID,
-      bucketSize: BucketSize,
-      requiredDeadline: Deadline,
-      optionalDeadline: Deadline): MissingEventsSearch = {
-    val lastOffset = last.values.map(_.offset).reduce(TimeUuids.max)
+    last: Map[PersistenceId, TagPosition],
+    known: Map[PersistenceId, TagPosition],
+    allMustExist: Boolean,
+    waiting: List[TagViewRow],
+    from: UUID,
+    query: UUID,
+    bucketSize: BucketSize,
+    requiredDeadline: Deadline,
+    optionalDeadline: Deadline
+  ): MissingEventsSearch = {
+    val lastOffset           = last.values.map(_.offset).reduce(TimeUuids.max)
     val (certain, uncertain) = last.partition { case (pid, _) => allMustExist || known.contains(pid) }
     MissingEventsSearch(
       waiting,
@@ -165,14 +172,15 @@ private[scylladb] object MissingEventsSearch {
       to = Uuids.endOf(Uuids.unixTimestamp(lastOffset)),
       TimeBucket(lastOffset, bucketSize),
       required = certain.map { case (pid, position) =>
-          pid -> (known.get(pid).fold(1L)(_.tagPidSequenceNr + 1) to position.tagPidSequenceNr).toSet
-        } ++ uncertain.map { case (pid, position) => pid -> Set(position.tagPidSequenceNr) },
+        pid -> (known.get(pid).fold(1L)(_.tagPidSequenceNr + 1) to position.tagPidSequenceNr).toSet
+      } ++ uncertain.map { case (pid, position) => pid -> Set(position.tagPidSequenceNr) },
       optional = uncertain.collect {
         case (pid, position) if position.tagPidSequenceNr > 1 => pid -> (1L until position.tagPidSequenceNr).toSet
       },
       positions = last,
       continueFrom = query,
       requiredDeadline,
-      optionalDeadline)
+      optionalDeadline
+    )
   }
 }

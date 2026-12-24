@@ -22,7 +22,7 @@ import org.apache.pekko.persistence.query.TimeBasedUUID
 import org.apache.pekko.persistence.query.javadsl._
 import com.naturaltransformation.pekko.scylladb.session.javadsl.ScyllaSession
 import org.apache.pekko.stream.javadsl.Source
-import org.apache.pekko.{ Done, NotUsed }
+import org.apache.pekko.{Done, NotUsed}
 
 object ScyllaReadJournal {
 
@@ -53,8 +53,8 @@ object ScyllaReadJournal {
  * for the default [[ScyllaReadJournal#Identifier]]. See `reference.conf`.
  */
 final class ScyllaReadJournal(
-    scaladslReadJournal: com.naturaltransformation.pekko.scylladb.query.scaladsl.ScyllaReadJournal)
-    extends ReadJournal
+  scaladslReadJournal: com.naturaltransformation.pekko.scylladb.query.scaladsl.ScyllaReadJournal
+) extends ReadJournal
     with PersistenceIdsQuery
     with CurrentPersistenceIdsQuery
     with EventsByPersistenceIdQuery
@@ -188,9 +188,10 @@ final class ScyllaReadJournal(
    * stored events is provided by `currentEventsByPersistenceId`.
    */
   override def eventsByPersistenceId(
-      persistenceId: String,
-      fromSequenceNr: Long,
-      toSequenceNr: Long): Source[EventEnvelope, NotUsed] =
+    persistenceId: String,
+    fromSequenceNr: Long,
+    toSequenceNr: Long
+  ): Source[EventEnvelope, NotUsed] =
     scaladslReadJournal.eventsByPersistenceId(persistenceId, fromSequenceNr, toSequenceNr).asJava
 
   /**
@@ -199,9 +200,10 @@ final class ScyllaReadJournal(
    * stored after the query is completed are not included in the event stream.
    */
   override def currentEventsByPersistenceId(
-      persistenceId: String,
-      fromSequenceNr: Long,
-      toSequenceNr: Long): Source[EventEnvelope, NotUsed] =
+    persistenceId: String,
+    fromSequenceNr: Long,
+    toSequenceNr: Long
+  ): Source[EventEnvelope, NotUsed] =
     scaladslReadJournal.currentEventsByPersistenceId(persistenceId, fromSequenceNr, toSequenceNr).asJava
 
   /**

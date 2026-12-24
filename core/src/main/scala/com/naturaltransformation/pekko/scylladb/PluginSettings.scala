@@ -26,10 +26,10 @@ import org.apache.pekko.actor.ActorSystem
  * @param config the section that contains the `journal`, `query`, `events-by-tag` and `snapshot` sections
  */
 private[scylladb] final class PluginSettings(system: ActorSystem, config: Config) {
-  val journalSettings: JournalSettings = new JournalSettings(config)
+  val journalSettings: JournalSettings         = new JournalSettings(config)
   val eventsByTagSettings: EventsByTagSettings = new EventsByTagSettings(system, config)
-  val querySettings: QuerySettings = new QuerySettings(config)
-  val snapshotSettings: SnapshotSettings = new SnapshotSettings(config)
+  val querySettings: QuerySettings             = new QuerySettings(config)
+  val snapshotSettings: SnapshotSettings       = new SnapshotSettings(config)
   val healthCheckSettings: HealthCheckSettings = new HealthCheckSettings(config)
 }
 

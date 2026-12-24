@@ -12,7 +12,7 @@
 package com.naturaltransformation.pekko.scylladb.session.javadsl
 
 import java.util.concurrent.CompletionStage
-import java.util.{ List => JList, Optional }
+import java.util.{List => JList, Optional}
 
 import scala.annotation.varargs
 import scala.concurrent.ExecutionContext
@@ -21,12 +21,12 @@ import scala.jdk.FutureConverters._
 import scala.jdk.OptionConverters._
 
 import com.datastax.oss.driver.api.core.CqlSession
-import com.datastax.oss.driver.api.core.cql.{ PreparedStatement, Row, Statement }
+import com.datastax.oss.driver.api.core.cql.{PreparedStatement, Row, Statement}
 
-import com.naturaltransformation.pekko.scylladb.session.{ ScyllaSession => ScalaSession }
+import com.naturaltransformation.pekko.scylladb.session.{ScyllaSession => ScalaSession}
 
 import org.apache.pekko.stream.javadsl.Source
-import org.apache.pekko.{ Done, NotUsed }
+import org.apache.pekko.{Done, NotUsed}
 
 /** Java API: Data Access Object for ScyllaDB. See the Scala `ScyllaSession` for what the methods do. */
 final class ScyllaSession(delegate: ScalaSession) {

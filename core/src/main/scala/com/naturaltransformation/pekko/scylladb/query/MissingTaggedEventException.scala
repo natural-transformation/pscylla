@@ -26,8 +26,8 @@ import java.util.UUID
  * @param maxOffset maximum offset used when searching
  */
 final class MissingTaggedEventException(
-    val tag: String,
-    val missing: Map[String, Set[Long]],
-    val minOffset: UUID,
-    val maxOffset: UUID)
-    extends RuntimeException(s"Unable to find tagged events for tag [$tag]: $missing")
+  val tag: String,
+  val missing: Map[String, Set[Long]],
+  val minOffset: UUID,
+  val maxOffset: UUID
+) extends RuntimeException(s"Unable to find tagged events for tag [$tag]: $missing")

@@ -11,7 +11,7 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 
 import com.naturaltransformation.pekko.scylladb.FutureUnit
 
@@ -22,8 +22,9 @@ import com.naturaltransformation.pekko.scylladb.FutureUnit
  *
  * @param maxWaiting how many deletes of a persistence id may wait for the running one
  */
-private[scylladb] final class DeleteQueue(maxWaiting: Int, delete: (String, Long) => Future[Unit])(
-    implicit ec: ExecutionContext) {
+private[scylladb] final class DeleteQueue(maxWaiting: Int, delete: (String, Long) => Future[Unit])(implicit
+  ec: ExecutionContext
+) {
 
   /** The last delete of a persistence id, and how many of its deletes have not finished. */
   private case class Pending(last: Future[Unit], count: Int)

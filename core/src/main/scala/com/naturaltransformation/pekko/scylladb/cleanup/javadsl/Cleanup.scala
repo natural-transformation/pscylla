@@ -12,14 +12,14 @@
 package com.naturaltransformation.pekko.scylladb.cleanup.javadsl
 
 import java.util.concurrent.CompletionStage
-import java.util.{ List => JList, Optional }
+import java.util.{List => JList, Optional}
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters._
 import scala.jdk.FutureConverters._
 import scala.jdk.OptionConverters._
 
-import com.naturaltransformation.pekko.scylladb.cleanup.{ Cleanup => ScalaCleanup, CleanupSettings }
+import com.naturaltransformation.pekko.scylladb.cleanup.{Cleanup => ScalaCleanup, CleanupSettings}
 
 import org.apache.pekko.Done
 import org.apache.pekko.actor.ClassicActorSystemProvider
@@ -41,15 +41,17 @@ final class Cleanup private (delegate: ScalaCleanup) {
 
   /** @return metadata of the oldest snapshot that is kept, or empty if there are no snapshots */
   def deleteBeforeSnapshot(
-      persistenceId: String,
-      snapshotsToKeep: Int,
-      keepAfterUnixTimestamp: Long): CompletionStage[Optional[SnapshotMetadata]] =
+    persistenceId: String,
+    snapshotsToKeep: Int,
+    keepAfterUnixTimestamp: Long
+  ): CompletionStage[Optional[SnapshotMetadata]] =
     toJava(delegate.deleteBeforeSnapshot(persistenceId, snapshotsToKeep, keepAfterUnixTimestamp))
 
   /** @return metadata of the oldest snapshot that is kept, or empty if there are no snapshots */
   def deleteBeforeSnapshot(
-      persistenceId: String,
-      maxSnapshotsToKeep: Int): CompletionStage[Optional[SnapshotMetadata]] =
+    persistenceId: String,
+    maxSnapshotsToKeep: Int
+  ): CompletionStage[Optional[SnapshotMetadata]] =
     toJava(delegate.deleteBeforeSnapshot(persistenceId, maxSnapshotsToKeep))
 
   def deleteAllSnapshots(persistenceId: String): CompletionStage[Done] =
@@ -83,9 +85,10 @@ final class Cleanup private (delegate: ScalaCleanup) {
     delegate.cleanupBeforeSnapshot(persistenceIds.asScala.toList, nrSnapshotsToKeep).asJava
 
   def cleanupBeforeSnapshot(
-      persistenceIds: JList[String],
-      nrSnapshotsToKeep: Int,
-      keepAfter: Long): CompletionStage[Done] =
+    persistenceIds: JList[String],
+    nrSnapshotsToKeep: Int,
+    keepAfter: Long
+  ): CompletionStage[Done] =
     delegate.cleanupBeforeSnapshot(persistenceIds.asScala.toList, nrSnapshotsToKeep, keepAfter).asJava
 
   def deleteAll(persistenceId: String, neverUsePersistenceIdAgain: Boolean): CompletionStage[Done] =

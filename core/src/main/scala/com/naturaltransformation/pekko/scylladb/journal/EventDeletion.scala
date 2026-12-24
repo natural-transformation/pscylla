@@ -11,28 +11,29 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
-import java.lang.{ Long => JLong }
+import java.lang.{Long => JLong}
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 
 import com.datastax.oss.driver.api.core.cql.Statement
 
 import com.naturaltransformation.pekko.scylladb.journal.Partitions.partitionNr
 import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
-import com.naturaltransformation.pekko.scylladb.{ FutureDone, FutureUnit }
+import com.naturaltransformation.pekko.scylladb.{FutureDone, FutureUnit}
 
 import org.apache.pekko.Done
 import org.apache.pekko.event.LoggingAdapter
 
 /** INTERNAL API: deletes events from the messages table. */
 private[scylladb] final class EventDeletion(
-    session: ScyllaSession,
-    statements: JournalStatements,
-    settings: JournalSettings,
-    sequenceNrs: SequenceNrs,
-    log: LoggingAdapter)(implicit ec: ExecutionContext) {
+  session: ScyllaSession,
+  statements: JournalStatements,
+  settings: JournalSettings,
+  sequenceNrs: SequenceNrs,
+  log: LoggingAdapter
+)(implicit ec: ExecutionContext) {
 
-  private val deleteMessages = session.prepareOnce(statements.deleteMessages)
+  private val deleteMessages  = session.prepareOnce(statements.deleteMessages)
   private val insertDeletedTo = session.prepareOnce(statements.insertDeletedTo)
 
   // Don't flood the database when a persistence id has many partitions.
@@ -60,18 +61,18 @@ private[scylladb] final class EventDeletion(
     ifSupported {
       for {
         deletedTo <- sequenceNrs.deletedTo(persistenceId)
-        highest <- sequenceNrs.highest(persistenceId, deletedTo)
-        _ <- delete(persistenceId, deletedTo, math.min(toSequenceNr, highest))
+        highest   <- sequenceNrs.highest(persistenceId, deletedTo)
+        _         <- delete(persistenceId, deletedTo, math.min(toSequenceNr, highest))
       } yield ()
     }
 
   /** Removes what is left of a persistence id after its events have been deleted. It must not be used again. */
   def forget(persistenceId: String): Future[Done] =
     for {
-      deleteDeletedTo <- session.prepare(statements.deleteDeletedTo)
-      _ <- execute(deleteDeletedTo.bind(persistenceId))
+      deleteDeletedTo             <- session.prepare(statements.deleteDeletedTo)
+      _                           <- execute(deleteDeletedTo.bind(persistenceId))
       deleteFromAllPersistenceIds <- session.prepare(statements.deleteFromAllPersistenceIds)
-      _ <- execute(deleteFromAllPersistenceIds.bind(persistenceId))
+      _                           <- execute(deleteFromAllPersistenceIds.bind(persistenceId))
     } yield Done
 
   private def ifSupported(delete: => Future[Unit]): Future[Unit] =
@@ -92,20 +93,24 @@ private[scylladb] final class EventDeletion(
     else insertDeletedTo.futureResult().flatMap(ps => execute(ps.bind(persistenceId, toSequenceNr: JLong)))
 
   private def deleteRows(persistenceId: String, deletedTo: Long, toSequenceNr: Long): Future[Unit] = {
-    val lowest = partitionNr(deletedTo + 1, settings.targetPartitionSize)
-    val highest = partitionNr(toSequenceNr, settings.targetPartitionSize) + 1 // may have been moved to the next partition
+    val lowest  = partitionNr(deletedTo + 1, settings.targetPartitionSize)
+    val highest =
+      partitionNr(toSequenceNr, settings.targetPartitionSize) + 1 // may have been moved to the next partition
     val deleted = (lowest to highest).grouped(partitionsAtATime).foldLeft(FutureUnit) { (previous, partitions) =>
-      previous.flatMap(_ => Future.traverse(partitions)(deleteFromPartition(persistenceId, _, toSequenceNr))).map(_ => ())
+      previous
+        .flatMap(_ => Future.traverse(partitions)(deleteFromPartition(persistenceId, _, toSequenceNr)))
+        .map(_ => ())
     }
     deleted.failed.foreach { e =>
       log.warning(
         "Unable to complete deletes for persistence id {}, toSequenceNr {}. " +
-        "The plugin will continue to function correctly but you will need to manually delete the old messages. " +
-        "Caused by: [{}: {}]",
+          "The plugin will continue to function correctly but you will need to manually delete the old messages. " +
+          "Caused by: [{}: {}]",
         persistenceId,
         toSequenceNr,
         e.getClass.getName,
-        e.getMessage)
+        e.getMessage
+      )
     }
     deleted
   }

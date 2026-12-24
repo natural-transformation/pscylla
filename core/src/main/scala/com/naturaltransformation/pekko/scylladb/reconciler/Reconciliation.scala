@@ -13,19 +13,19 @@ package com.naturaltransformation.pekko.scylladb.reconciler
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
 import com.naturaltransformation.pekko.scylladb.PluginContext
 import com.naturaltransformation.pekko.scylladb.journal._
-import com.naturaltransformation.pekko.scylladb.query.{ AllPersistenceIds, PersistenceIdEvents, TagViews }
+import com.naturaltransformation.pekko.scylladb.query.{AllPersistenceIds, PersistenceIdEvents, TagViews}
 import com.naturaltransformation.pekko.scylladb.reconciler.Reconciliation.actorNumber
 
-import org.apache.pekko.actor.{ ActorSystem, ClassicActorSystemProvider, ExtendedActorSystem }
+import org.apache.pekko.actor.{ActorSystem, ClassicActorSystemProvider, ExtendedActorSystem}
 import org.apache.pekko.stream.Materializer
-import org.apache.pekko.stream.scaladsl.{ Sink, Source }
-import org.apache.pekko.{ Done, NotUsed }
+import org.apache.pekko.stream.scaladsl.{Sink, Source}
+import org.apache.pekko.{Done, NotUsed}
 
 private[scylladb] object Reconciliation {
   private val actorNumber = new AtomicInteger
@@ -46,18 +46,20 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
     this(
       systemProvider,
       new ReconciliationSettings(
-        systemProvider.classicSystem.settings.config.getConfig("pekko.persistence.scylladb.reconciler")))
+        systemProvider.classicSystem.settings.config.getConfig("pekko.persistence.scylladb.reconciler")
+      )
+    )
 
-  private val system: ActorSystem = systemProvider.classicSystem
-  private implicit val ec: ExecutionContext = system.dispatcher
+  private val system: ActorSystem                 = systemProvider.classicSystem
+  private implicit val ec: ExecutionContext       = system.dispatcher
   private implicit val materializer: Materializer = Materializer.matFromSystem(system)
 
   private val plugin = new PluginContext(system, settings.pluginLocation)
   import plugin.settings.eventsByTagSettings
-  import plugin.{ session, statements }
+  import plugin.{session, statements}
 
   private val tagTables = new TagTables(session, statements, settings.writeProfile, settings.readProfile)
-  private val tagViews = new TagViews(system, session, statements, eventsByTagSettings, settings.readProfile)
+  private val tagViews  = new TagViews(system, session, statements, eventsByTagSettings, settings.readProfile)
 
   /**
    * Scans the given tag and deletes all events for the provided persistence ids.
@@ -70,17 +72,20 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
   def deleteTagViewForPersistenceIds(persistenceIds: Set[String], tag: String): Future[Done] =
     for {
       _ <- tagViews
-        .positions(tag, Uuids.startOf(eventsByTagSettings.firstTimeBucket.key), Uuids.endOf(System.currentTimeMillis()))
-        .filter { case (pid, _) => persistenceIds.contains(pid) }
-        .mapAsync(1) {
-          case (pid, position) =>
-            val bucket = TimeBucket(position.offset, eventsByTagSettings.bucketSize)
-            tagTables.deleteEvent(tag, bucket, position.offset, pid, position.tagPidSequenceNr)
-        }
-        .runWith(Sink.ignore)
+             .positions(
+               tag,
+               Uuids.startOf(eventsByTagSettings.firstTimeBucket.key),
+               Uuids.endOf(System.currentTimeMillis())
+             )
+             .filter { case (pid, _) => persistenceIds.contains(pid) }
+             .mapAsync(1) { case (pid, position) =>
+               val bucket = TimeBucket(position.offset, eventsByTagSettings.bucketSize)
+               tagTables.deleteEvent(tag, bucket, position.offset, pid, position.tagPidSequenceNr)
+             }
+             .runWith(Sink.ignore)
       _ <- Future.traverse(persistenceIds) { pid =>
-        tagTables.deleteProgress(tag, pid).zip(tagTables.deleteScanning(pid))
-      }
+             tagTables.deleteProgress(tag, pid).zip(tagTables.deleteScanning(pid))
+           }
     } yield Done
 
   /**
@@ -93,10 +98,11 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
       .asInstanceOf[ExtendedActorSystem]
       .systemActorOf(
         TagWriters.props(eventsByTagSettings.tagWriterSettings, tagTables),
-        s"pekko-scylladb-reconciliation-${actorNumber.incrementAndGet()}")
-    val events = new PersistenceIdEvents(session, statements, plugin.settings, settings.readProfile)
+        s"pekko-scylladb-reconciliation-${actorNumber.incrementAndGet()}"
+      )
+    val events        = new PersistenceIdEvents(session, statements, plugin.settings, settings.readProfile)
     val serialization = new EventSerialization(system, eventsByTagSettings.bucketSize, async = false)
-    val rebuilt = new TagRecovery(system, tagTables, events, serialization, tagWriters).rebuild(persistenceId)
+    val rebuilt       = new TagRecovery(system, tagTables, events, serialization, tagWriters).rebuild(persistenceId)
     // All events have been written by then, because the rebuild waits for them.
     rebuilt.onComplete(_ => system.stop(tagWriters))
     rebuilt
@@ -112,9 +118,13 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
    * This may not return tags that have just been used for the first time.
    */
   def allTags(): Source[String, NotUsed] =
-    tagTables.allTags().statefulMap(() => Set.empty[String])(
-      (seen, tag) => (seen + tag, Option.when(!seen.contains(tag))(tag)),
-      _ => None).collect { case Some(tag) => tag }
+    tagTables
+      .allTags()
+      .statefulMap(() => Set.empty[String])(
+        (seen, tag) => (seen + tag, Option.when(!seen.contains(tag))(tag)),
+        _ => None
+      )
+      .collect { case Some(tag) => tag }
 
   /**
    * Select all the tags for the given persistence id. This may not return tags that

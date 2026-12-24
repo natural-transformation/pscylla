@@ -13,13 +13,13 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import java.util.UUID
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters._
 
 import com.datastax.oss.driver.api.core.cql.Row
 
-import com.naturaltransformation.pekko.scylladb.serialization.{ PayloadSerialization, SerializedPayload }
-import com.naturaltransformation.pekko.scylladb.{ BucketSize, SequenceNr, Tag }
+import com.naturaltransformation.pekko.scylladb.serialization.{PayloadSerialization, SerializedPayload}
+import com.naturaltransformation.pekko.scylladb.{BucketSize, SequenceNr, Tag}
 
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.persistence.PersistentRepr
@@ -36,8 +36,9 @@ private[scylladb] final case class TaggedPersistentRepr(pr: PersistentRepr, tags
  *
  * @param async whether to deserialize events on another thread, see `deserialization-parallelism`
  */
-private[scylladb] final class EventSerialization(system: ActorSystem, bucketSize: BucketSize, async: Boolean)(
-    implicit ec: ExecutionContext) {
+private[scylladb] final class EventSerialization(system: ActorSystem, bucketSize: BucketSize, async: Boolean)(implicit
+  ec: ExecutionContext
+) {
 
   private val payloads = new PayloadSerialization(system)
 
@@ -63,7 +64,8 @@ private[scylladb] final class EventSerialization(system: ActorSystem, bucketSize
         event.writerUuid,
         payloads.serializeMetadata(event.metadata),
         uuid,
-        TimeBucket(uuid, bucketSize))
+        TimeBucket(uuid, bucketSize)
+      )
     }
 
   /** Reads a row of the messages table, or of the tag_views table. */
@@ -76,7 +78,8 @@ private[scylladb] final class EventSerialization(system: ActorSystem, bucketSize
         manifest = row.getString("event_manifest"), // manifest for event adapters
         deleted = false,
         sender = null,
-        writerUuid = row.getString("writer_uuid"))
+        writerUuid = row.getString("writer_uuid")
+      )
       payloads.readMetadata(row).fold(event)(event.withMetadata)
     }
 
@@ -103,7 +106,8 @@ private[scylladb] final class EventSerialization(system: ActorSystem, bucketSize
       row.getString("writer_uuid"),
       PayloadSerialization.metadataOf(row),
       uuid,
-      TimeBucket(uuid, bucketSize))
+      TimeBucket(uuid, bucketSize)
+    )
   }
 
   private def payloadOf(row: Row): SerializedPayload =

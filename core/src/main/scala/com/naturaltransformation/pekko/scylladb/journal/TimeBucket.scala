@@ -15,7 +15,7 @@ import java.util.UUID
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
-import com.naturaltransformation.pekko.scylladb.{ formatUnixTime, BucketSize }
+import com.naturaltransformation.pekko.scylladb.{formatUnixTime, BucketSize}
 
 /**
  * INTERNAL API: a period of time. The events of a tag are in one partition of the tag_views table per bucket.

@@ -11,18 +11,18 @@
 
 package com.naturaltransformation.pekko.scylladb.session
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.FutureConverters._
 
 import com.datastax.oss.driver.api.core.CqlSession
-import com.datastax.oss.driver.api.core.cql.{ AsyncResultSet, BoundStatement, PreparedStatement, Row, Statement }
+import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, BoundStatement, PreparedStatement, Row, Statement}
 
 import com.naturaltransformation.pekko.scylladb.util.RetryableFutureEval
 
-import org.apache.pekko.actor.{ ActorSystem, NoSerializationVerificationNeeded }
+import org.apache.pekko.actor.{ActorSystem, NoSerializationVerificationNeeded}
 import org.apache.pekko.stream.Materializer
-import org.apache.pekko.stream.scaladsl.{ Sink, Source }
-import org.apache.pekko.{ Done, NotUsed }
+import org.apache.pekko.stream.scaladsl.{Sink, Source}
+import org.apache.pekko.{Done, NotUsed}
 
 /**
  * Data Access Object for ScyllaDB. The statements are expressed in
@@ -34,10 +34,10 @@ import org.apache.pekko.{ Done, NotUsed }
  *
  * @param connect opens the driver session, and prepares it for use, for example by creating tables
  */
-final class ScyllaSession private[scylladb] (connect: () => Future[CqlSession])(
-    implicit system: ActorSystem,
-    ec: ExecutionContext)
-    extends NoSerializationVerificationNeeded {
+final class ScyllaSession private[scylladb] (connect: () => Future[CqlSession])(implicit
+  system: ActorSystem,
+  ec: ExecutionContext
+) extends NoSerializationVerificationNeeded {
 
   private val connection = RetryableFutureEval(connect)
 

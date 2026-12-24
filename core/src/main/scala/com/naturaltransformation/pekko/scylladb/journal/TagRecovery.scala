@@ -12,14 +12,14 @@
 package com.naturaltransformation.pekko.scylladb.journal
 
 import scala.concurrent.duration._
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 
 import com.naturaltransformation.pekko.scylladb.journal.TagWriters._
 import com.naturaltransformation.pekko.scylladb.query.PersistenceIdEvents
-import com.naturaltransformation.pekko.scylladb.{ FutureDone, PersistenceId, SequenceNr, Tag }
+import com.naturaltransformation.pekko.scylladb.{FutureDone, PersistenceId, SequenceNr, Tag}
 
 import org.apache.pekko.Done
-import org.apache.pekko.actor.{ ActorRef, ActorSystem }
+import org.apache.pekko.actor.{ActorRef, ActorSystem}
 import org.apache.pekko.event.Logging
 import org.apache.pekko.pattern.ask
 import org.apache.pekko.stream.Materializer
@@ -33,13 +33,14 @@ import org.apache.pekko.util.Timeout
  * of the persistence id repairs it.
  */
 private[scylladb] final class TagRecovery(
-    system: ActorSystem,
-    tables: TagTables,
-    events: PersistenceIdEvents,
-    serialization: EventSerialization,
-    tagWriters: ActorRef)(implicit ec: ExecutionContext) {
+  system: ActorSystem,
+  tables: TagTables,
+  events: PersistenceIdEvents,
+  serialization: EventSerialization,
+  tagWriters: ActorRef
+)(implicit ec: ExecutionContext) {
 
-  private val log = Logging(system, classOf[TagRecovery])
+  private val log                                 = Logging(system, classOf[TagRecovery])
   private implicit val materializer: Materializer = Materializer.matFromSystem(system)
 
   // used for local asks
@@ -61,42 +62,49 @@ private[scylladb] final class TagRecovery(
       _ <- tagWriters ? PersistentActorStarting(persistenceId, persistentActor)
       // the journal can be used without an actor, for example by the typed EventWriter
       hasActor = persistentActor != system.deadLetters
-      _ <- if (highest == 0) setTagProgress(persistenceId, Map.empty) else repair(persistenceId, highest, hasActor)
+      _       <- if (highest == 0) setTagProgress(persistenceId, Map.empty) else repair(persistenceId, highest, hasActor)
     } yield Done
 
   private def repair(persistenceId: PersistenceId, highest: SequenceNr, hasActor: Boolean): Future[Done] =
     for {
-      progress <- resetTagWriters(persistenceId)
+      progress  <- resetTagWriters(persistenceId)
       scannedTo <- tables.readScanning(persistenceId)
-      _ <- writeMissing(persistenceId, progress, scannedTo.getOrElse(1L), highest, checkActor = hasActor)
+      _         <- writeMissing(persistenceId, progress, scannedTo.getOrElse(1L), highest, checkActor = hasActor)
     } yield Done
 
   /** Writes all events that are missing. The persistent actor must not be running. */
   def rebuild(persistenceId: PersistenceId): Future[Done] =
     for {
       progress <- resetTagWriters(persistenceId)
-      _ <- writeMissing(persistenceId, progress, from = 1L, to = Long.MaxValue, checkActor = false)
+      _        <- writeMissing(persistenceId, progress, from = 1L, to = Long.MaxValue, checkActor = false)
     } yield Done
 
   /** Lets the tag writers continue where the last event in the database ended. */
   private def resetTagWriters(persistenceId: PersistenceId): Future[Map[Tag, TagProgress]] =
     for {
       progress <- tables.readProgress(persistenceId)
-      _ <- setTagProgress(persistenceId, progress)
+      _        <- setTagProgress(persistenceId, progress)
     } yield progress
 
   private def setTagProgress(persistenceId: PersistenceId, progress: Map[Tag, TagProgress]): Future[Done] =
     (tagWriters ? SetTagProgress(persistenceId, progress)).map(_ => Done)
 
   private def writeMissing(
-      persistenceId: PersistenceId,
-      progress: Map[Tag, TagProgress],
-      from: SequenceNr,
-      to: SequenceNr,
-      checkActor: Boolean): Future[Done] =
+    persistenceId: PersistenceId,
+    progress: Map[Tag, TagProgress],
+    from: SequenceNr,
+    to: SequenceNr,
+    checkActor: Boolean
+  ): Future[Done] =
     if (from > to) FutureDone
     else {
-      log.debug("[{}] Looking for missing tag writes from [{}] to [{}]. Progress [{}]", persistenceId, from, to, progress)
+      log.debug(
+        "[{}] Looking for missing tag writes from [{}] to [{}]. Progress [{}]",
+        persistenceId,
+        from,
+        to,
+        progress
+      )
       events
         .current(persistenceId, from, to)(row => Future.successful(serialization.raw(row)))
         .grouped(eventsAtATime)
@@ -105,7 +113,7 @@ private[scylladb] final class TagRecovery(
             _ <- write(persistenceId, group.flatMap(withMissingTags(progress, _)), checkActor)
             // Save how far we are, so that the next recovery can go on from here if this one takes too long.
             _ <- if (group.size < eventsAtATime) FutureDone
-            else tables.writeScanning(persistenceId, group.last.sequenceNr)
+                 else tables.writeScanning(persistenceId, group.last.sequenceNr)
           } yield Done
         }
         .runWith(Sink.ignore)

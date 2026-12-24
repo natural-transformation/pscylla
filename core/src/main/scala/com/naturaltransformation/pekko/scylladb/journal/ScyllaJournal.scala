@@ -11,7 +11,7 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.util.Try
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
@@ -19,15 +19,15 @@ import com.typesafe.config.Config
 
 import com.naturaltransformation.pekko.scylladb.journal.TagWriters.WriteEvents
 import com.naturaltransformation.pekko.scylladb.query.PersistenceIdEvents
-import com.naturaltransformation.pekko.scylladb.{ FutureDone, FutureUnit, PluginContext }
+import com.naturaltransformation.pekko.scylladb.{FutureDone, FutureUnit, PluginContext}
 
 import org.apache.pekko.Done
 import org.apache.pekko.actor.SupervisorStrategy.Stop
 import org.apache.pekko.actor._
-import org.apache.pekko.event.{ Logging, LoggingAdapter }
+import org.apache.pekko.event.{Logging, LoggingAdapter}
 import org.apache.pekko.pattern.ask
 import org.apache.pekko.persistence.journal.AsyncWriteJournal
-import org.apache.pekko.persistence.{ AtomicWrite, PersistentRepr }
+import org.apache.pekko.persistence.{AtomicWrite, PersistentRepr}
 import org.apache.pekko.stream.Materializer
 import org.apache.pekko.util.Timeout
 
@@ -51,32 +51,34 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
   import ScyllaJournal._
   import context.system
 
-  private implicit val ec: ExecutionContext = context.dispatcher
+  private implicit val ec: ExecutionContext       = context.dispatcher
   private implicit val materializer: Materializer = Materializer.matFromSystem(system)
-  private val log: LoggingAdapter = Logging(system, classOf[ScyllaJournal])
+  private val log: LoggingAdapter                 = Logging(system, classOf[ScyllaJournal])
 
   // shared config is one level above the journal specific
   private val plugin = new PluginContext(system, cfgPath.stripSuffix(".journal"))
-  import plugin.{ session, settings, statements }
+  import plugin.{session, settings, statements}
   private val journalSettings = settings.journalSettings
-  private val tagSettings = settings.eventsByTagSettings
+  private val tagSettings     = settings.eventsByTagSettings
 
   private val serialization = new EventSerialization(
     system,
     tagSettings.bucketSize,
-    async = settings.querySettings.deserializationParallelism > 1)
+    async = settings.querySettings.deserializationParallelism > 1
+  )
 
   private val sequenceNrs = new SequenceNrs(session, statements, journalSettings, journalSettings.readProfile)
-  private val writer = new EventWriter(session, statements, journalSettings)
-  private val deletion = new EventDeletion(session, statements, journalSettings, sequenceNrs, log)
-  private val events = new PersistenceIdEvents(session, statements, settings, journalSettings.readProfile)
+  private val writer      = new EventWriter(session, statements, journalSettings)
+  private val deletion    = new EventDeletion(session, statements, journalSettings, sequenceNrs, log)
+  private val events      = new PersistenceIdEvents(session, statements, settings, journalSettings.readProfile)
 
-  private val tagTables = new TagTables(session, statements, journalSettings.writeProfile, journalSettings.readProfile)
+  private val tagTables                    = new TagTables(session, statements, journalSettings.writeProfile, journalSettings.readProfile)
   private val tagWriters: Option[ActorRef] =
     Option.when(tagSettings.eventsByTagEnabled) {
       context.actorOf(
         TagWriters.props(tagSettings.tagWriterSettings, tagTables).withDispatcher(context.props.dispatcher),
-        "tagWriters")
+        "tagWriters"
+      )
     }
   private val tagRecovery: Option[TagRecovery] =
     tagWriters.map(new TagRecovery(system, tagTables, events, serialization, _))
@@ -88,14 +90,13 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
   private val deletes = new DeleteQueue(journalSettings.maxConcurrentDeletes, deletion.deleteTo)
 
   // For TagWriters/TagWriter children
-  override def supervisorStrategy: SupervisorStrategy = OneForOneStrategy() {
-    case e: Exception =>
-      log.error(e, "ScyllaDB Journal has experienced an unexpected error and requires an ActorSystem restart.")
-      JournalStatus(system).markStopped(plugin.configPath)
-      if (journalSettings.coordinatedShutdownOnError)
-        CoordinatedShutdown(system).run(ScyllaJournalUnexpectedError)
-      context.stop(self)
-      Stop
+  override def supervisorStrategy: SupervisorStrategy = OneForOneStrategy() { case e: Exception =>
+    log.error(e, "ScyllaDB Journal has experienced an unexpected error and requires an ActorSystem restart.")
+    JournalStatus(system).markStopped(plugin.configPath)
+    if (journalSettings.coordinatedShutdownOnError)
+      CoordinatedShutdown(system).run(ScyllaJournalUnexpectedError)
+    context.stop(self)
+    Stop
   }
 
   override def preStart(): Unit =
@@ -127,10 +128,12 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
   override def asyncWriteMessages(messages: Seq[AtomicWrite]): Future[Seq[Try[Unit]]] = {
     // The time of an event decides about its position in queries. So assign it here, where the order is known.
     val withTimes = messages.map(_.payload.map(event => event -> Uuids.timeBased()))
-    val result = for {
+    val result    = for {
       writes <- Future.traverse(withTimes) { write =>
-        Future.traverse(write) { case (event, uuid) => serialization.serialize(event, uuid) }.map(SerializedAtomicWrite(_))
-      }
+                  Future
+                    .traverse(write) { case (event, uuid) => serialization.serialize(event, uuid) }
+                    .map(SerializedAtomicWrite(_))
+                }
       _ <- writer.write(writes)
       _ <- writeTags(writes.flatMap(_.events))
     } yield Nil
@@ -157,9 +160,9 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
     // read it here, because the callbacks run outside of the actor
     val persistentActor = sender()
     for {
-      _ <- writesInProgress.getOrElse(persistenceId, FutureDone)
+      _       <- writesInProgress.getOrElse(persistenceId, FutureDone)
       highest <- sequenceNrs.highest(persistenceId, fromSequenceNr)
-      _ <- tagRecovery.fold(FutureDone)(_.recover(persistenceId, persistentActor, highest))
+      _       <- tagRecovery.fold(FutureDone)(_.recover(persistenceId, persistentActor, highest))
     } yield {
       log.debug("[{}] Highest sequence number from [{}] is [{}]", persistenceId, fromSequenceNr, highest)
       highest
@@ -167,7 +170,8 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
   }
 
   override def asyncReplayMessages(persistenceId: String, fromSequenceNr: Long, toSequenceNr: Long, max: Long)(
-      replayCallback: PersistentRepr => Unit): Future[Unit] = {
+    replayCallback: PersistentRepr => Unit
+  ): Future[Unit] = {
     log.debug("[{}] asyncReplayMessages from [{}] to [{}]", persistenceId, fromSequenceNr, toSequenceNr)
     events
       .current(persistenceId, fromSequenceNr, toSequenceNr, max)(serialization.persistentRepr)

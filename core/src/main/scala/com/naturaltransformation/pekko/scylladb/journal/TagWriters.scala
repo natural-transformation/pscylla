@@ -15,17 +15,17 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets.UTF_8
 
 import scala.concurrent.duration._
-import scala.concurrent.{ ExecutionContext, Future, Promise }
-import scala.util.{ Failure, Success, Try }
+import scala.concurrent.{ExecutionContext, Future, Promise}
+import scala.util.{Failure, Success, Try}
 
 import com.naturaltransformation.pekko.scylladb.journal.TagWriter._
-import com.naturaltransformation.pekko.scylladb.{ FutureDone, PersistenceId, SequenceNr, Tag }
+import com.naturaltransformation.pekko.scylladb.{FutureDone, PersistenceId, SequenceNr, Tag}
 
 import org.apache.pekko.Done
 import org.apache.pekko.actor.SupervisorStrategy.Escalate
 import org.apache.pekko.actor._
 import org.apache.pekko.event.LoggingAdapter
-import org.apache.pekko.pattern.{ ask, pipe }
+import org.apache.pekko.pattern.{ask, pipe}
 import org.apache.pekko.util.Timeout
 
 /** INTERNAL API */
@@ -86,8 +86,8 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
   override val log: LoggingAdapter = super.log
 
   // Escalate to the journal so it can stop
-  override def supervisorStrategy: SupervisorStrategy = OneForOneStrategy() {
-    case _: Exception => Escalate
+  override def supervisorStrategy: SupervisorStrategy = OneForOneStrategy() { case _: Exception =>
+    Escalate
   }
 
   private var tagActors = Map.empty[Tag, ActorRef]
@@ -97,7 +97,7 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
   private implicit val timeout: Timeout = Timeout(10.seconds)
 
   private var toBeWrittenScanning: Map[PersistenceId, SequenceNr] = Map.empty
-  private var pendingScanning: Map[PersistenceId, SequenceNr] = Map.empty
+  private var pendingScanning: Map[PersistenceId, SequenceNr]     = Map.empty
 
   private var currentPersistentActors: Map[PersistenceId, ActorRef] = Map.empty
 
@@ -114,13 +114,15 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
       if (checkActor && !events.forall(event => currentPersistentActors.contains(event.persistenceId))) {
         log.warning(
           "received events but actor not active (dropping, will be resolved when actor restarts): [{}]",
-          events.headOption.map(_.persistenceId))
+          events.headOption.map(_.persistenceId)
+        )
         sender() ! ActorNotRunning
       } else {
         updatePendingScanning(events)
         // the order of the events is kept within each tag
         val byTag = events.flatMap(event => event.tags.toList.map(_ -> event)).groupMap(_._1)(_._2)
-        Future.traverse(byTag.toList) { case (tag, tagged) => askTagActor(tag, TagWrite(tagged)) }
+        Future
+          .traverse(byTag.toList) { case (tag, tagged) => askTagActor(tag, TagWrite(tagged)) }
           .map(_ => Done)
           .pipeTo(sender())
       }
@@ -131,7 +133,11 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
       scheduleWriteTagScanningTick()
       result match {
         case Success(_) =>
-          log.debug("Update tag scanning of [{}] pids took [{}] ms", size, (System.nanoTime() - startTime).nanos.toMillis)
+          log.debug(
+            "Update tag scanning of [{}] pids took [{}] ms",
+            size,
+            (System.nanoTime() - startTime).nanos.toMillis
+          )
         case Failure(e) =>
           log.warning("Writing tag scanning failed. Reason {}", e)
           forgetScanning()
@@ -159,7 +165,8 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
           log.warning(
             "Unknown tag [{}] in passivate request from {}. Please raise an issue with debug logs.",
             tag,
-            sender())
+            sender()
+          )
       }
 
     case CancelPassivateTagWriter(tag) =>
@@ -178,7 +185,8 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
         "Persistent actor starting for pid [{}]. Old ref hasn't terminated yet: [{}]. New ref[{}]. Persistent Actors with the same PersistenceId should not run concurrently",
         pid,
         previous,
-        persistentActor)
+        persistentActor
+      )
     }
     currentPersistentActors += (pid -> persistentActor)
     log.debug("Watching pid [{}] actor [{}]", pid, persistentActor)
@@ -196,12 +204,14 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
           "Persistent actor terminated. However new actor ref for pid has been added. [{}]. Terminated ref: [{}] current ref: [{}]",
           pid,
           ref,
-          currentRef)
+          currentRef
+        )
       case None =>
         log.warning(
           "Unknown persistent actor terminated. Were multiple actors with the same PersistenceId running concurrently? Check warnings logs for this PersistenceId: [{}]. Ref: [{}]",
           pid,
-          ref)
+          ref
+        )
     }
 
   private def setTagProgress(pid: PersistenceId, tagProgresses: Map[Tag, TagProgress], replyTo: ActorRef): Unit = {
@@ -210,8 +220,8 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
     val withoutProgress = (tagActors.keySet -- tagProgresses.keySet).map(_ -> TagProgress(pid, 0, 0))
     log.debug("Pid [{}] set tag progress [{}]. Tags to reset: [{}]", pid, tagProgresses, withoutProgress)
     pendingScanning -= pid
-    val acks = (tagProgresses.toList ++ withoutProgress).map {
-      case (tag, progress) => askTagActor(tag, ResetPersistenceId(tag, progress))
+    val acks = (tagProgresses.toList ++ withoutProgress).map { case (tag, progress) =>
+      askTagActor(tag, ResetPersistenceId(tag, progress))
     }
     // if this fails (all local actor asks) the recovery will timeout
     Future.sequence(acks).foreach(_ => replyTo ! TagProcessAck)
@@ -256,17 +266,20 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
     timers.startSingleTimer(WriteTagScanningTick, WriteTagScanningTick, settings.scanningFlushInterval)
 
   private def tagActor(tag: Tag): ActorRef =
-    tagActors.getOrElse(tag, {
+    tagActors.getOrElse(
+      tag, {
         val ref = context.watchWith(createTagWriter(tag), TagWriterTerminated(tag))
         tagActors += (tag -> ref)
         ref
-      })
+      }
+    )
 
   // protected for testing purposes
   protected def createTagWriter(tag: Tag): ActorRef =
     context.actorOf(
       TagWriter.props(settings, storage, tag, self).withDispatcher(context.props.dispatcher),
-      name = URLEncoder.encode(tag, UTF_8))
+      name = URLEncoder.encode(tag, UTF_8)
+    )
 
   private def askTagActor(tag: Tag, message: Any)(implicit timeout: Timeout): Future[Any] =
     passivatingTagActors.get(tag) match {
@@ -284,7 +297,8 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
       log.warning(
         "Tag writer {} for tag [{}] terminated without passivation. Please raise an issue with debug logs.",
         tagActors.get(tag),
-        tag)
+        tag
+      )
     tagActors -= tag
     passivatingTagActors -= tag
     buffered.filter(_.nonEmpty).foreach { buffer =>

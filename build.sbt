@@ -27,16 +27,16 @@ lazy val core = project
     name        := "pekko-scylladb",
     description := "Pekko Persistence journal, snapshot store and queries for ScyllaDB",
     libraryDependencies ++= Seq(
-      "com.scylladb"      % "java-driver-core"         % scyllaDriverVersion,
-      "org.apache.pekko" %% "pekko-cluster-tools"      % pekkoVersion,
-      "org.apache.pekko" %% "pekko-discovery"          % pekkoVersion,
-      "org.apache.pekko" %% "pekko-persistence"        % pekkoVersion,
-      "org.apache.pekko" %% "pekko-persistence-query"  % pekkoVersion,
-      "org.apache.pekko" %% "pekko-stream"             % pekkoVersion,
-      "ch.qos.logback"    % "logback-classic"          % logbackVersion        % Test,
-      "org.apache.pekko" %% "pekko-stream-testkit"     % pekkoVersion          % Test,
-      "org.apache.pekko" %% "pekko-testkit"            % pekkoVersion          % Test,
-      "org.scalatest"    %% "scalatest"                % scalaTestVersion      % Test,
+      "com.scylladb"       % "java-driver-core"        % scyllaDriverVersion,
+      "org.apache.pekko"  %% "pekko-cluster-tools"     % pekkoVersion,
+      "org.apache.pekko"  %% "pekko-discovery"         % pekkoVersion,
+      "org.apache.pekko"  %% "pekko-persistence"       % pekkoVersion,
+      "org.apache.pekko"  %% "pekko-persistence-query" % pekkoVersion,
+      "org.apache.pekko"  %% "pekko-stream"            % pekkoVersion,
+      "ch.qos.logback"     % "logback-classic"         % logbackVersion        % Test,
+      "org.apache.pekko"  %% "pekko-stream-testkit"    % pekkoVersion          % Test,
+      "org.apache.pekko"  %% "pekko-testkit"           % pekkoVersion          % Test,
+      "org.scalatest"     %% "scalatest"               % scalaTestVersion      % Test,
       "org.scalatestplus" %% "scalacheck-1-19"         % scalaTestCheckVersion % Test
     )
   )
@@ -53,10 +53,10 @@ lazy val integrationTests = project
     Test / testForkedParallel    := true,
     Test / testForkedParallelism := Some(4),
     libraryDependencies ++= Seq(
-      "org.apache.pekko" %% "pekko-actor-testkit-typed" % pekkoVersion          % Test,
-      "org.apache.pekko" %% "pekko-persistence-tck"     % pekkoVersion          % Test,
-      "org.apache.pekko" %% "pekko-persistence-typed"   % pekkoVersion          % Test,
-      "org.testcontainers" % "testcontainers"           % testcontainersVersion % Test
+      "org.apache.pekko"  %% "pekko-actor-testkit-typed" % pekkoVersion          % Test,
+      "org.apache.pekko"  %% "pekko-persistence-tck"     % pekkoVersion          % Test,
+      "org.apache.pekko"  %% "pekko-persistence-typed"   % pekkoVersion          % Test,
+      "org.testcontainers" % "testcontainers"            % testcontainersVersion % Test
     )
   )
 

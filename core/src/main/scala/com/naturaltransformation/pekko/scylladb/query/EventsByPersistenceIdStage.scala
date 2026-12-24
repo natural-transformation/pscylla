@@ -13,17 +13,17 @@ package com.naturaltransformation.pekko.scylladb.query
 
 import scala.annotation.tailrec
 import scala.concurrent.duration._
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.FutureConverters._
-import scala.util.{ Failure, Success, Try }
+import scala.util.{Failure, Success, Try}
 
-import com.datastax.oss.driver.api.core.cql.{ AsyncResultSet, Row }
+import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, Row}
 
 import com.naturaltransformation.pekko.scylladb.journal.Partitions.partitionNr
 import com.naturaltransformation.pekko.scylladb.session.Pages.isExhausted
 
 import org.apache.pekko.stream.stage._
-import org.apache.pekko.stream.{ Attributes, Outlet, SourceShape }
+import org.apache.pekko.stream.{Attributes, Outlet, SourceShape}
 
 /** INTERNAL API */
 private[scylladb] object EventsByPersistenceIdStage {
@@ -50,7 +50,8 @@ private[scylladb] object EventsByPersistenceIdStage {
   private final case class InProgress(purpose: Purpose, rowsSeen: Boolean, startTime: Long) extends QueryState
 
   /** Reading a page. `rowsSeen` tells whether this page or an earlier one had rows. */
-  private final case class ReadingPage(resultSet: AsyncResultSet, purpose: Purpose, rowsSeen: Boolean) extends QueryState
+  private final case class ReadingPage(resultSet: AsyncResultSet, purpose: Purpose, rowsSeen: Boolean)
+      extends QueryState
 
   private final case class MissingSeqNr(deadline: Deadline, sawSeqNr: Long)
 
@@ -72,19 +73,19 @@ private[scylladb] object EventsByPersistenceIdStage {
  * @param refreshInterval how often to look for new events. The stage completes at the end of the events if it is None.
  */
 private[scylladb] final class EventsByPersistenceIdStage(
-    persistenceId: String,
-    fromSeqNr: Long,
-    toSeqNr: Long,
-    max: Long,
-    refreshInterval: Option[FiniteDuration],
-    reader: EventsReader,
-    partitionSize: Long,
-    settings: QuerySettings)
-    extends GraphStage[SourceShape[Row]] {
+  persistenceId: String,
+  fromSeqNr: Long,
+  toSeqNr: Long,
+  max: Long,
+  refreshInterval: Option[FiniteDuration],
+  reader: EventsReader,
+  partitionSize: Long,
+  settings: QuerySettings
+) extends GraphStage[SourceShape[Row]] {
 
   import EventsByPersistenceIdStage._
 
-  private val out: Outlet[Row] = Outlet("EventsByPersistenceId.out")
+  private val out: Outlet[Row]         = Outlet("EventsByPersistenceId.out")
   override val shape: SourceShape[Row] = SourceShape(out)
 
   override def createLogic(inheritedAttributes: Attributes): GraphStageLogic =
@@ -94,15 +95,15 @@ private[scylladb] final class EventsByPersistenceIdStage(
 
       private def ec: ExecutionContext = materializer.executionContext
 
-      private var expectedSeqNr = 0L // initialized when deletedTo is known
-      private var partition = 0L // where the last event was, or where the first one is expected
-      private var count = 0L
+      private var expectedSeqNr                 = 0L // initialized when deletedTo is known
+      private var partition                     = 0L // where the last event was, or where the first one is expected
+      private var count                         = 0L
       private var missing: Option[MissingSeqNr] = None
-      private var state: QueryState = Idle
+      private var state: QueryState             = Idle
 
       setHandler(out, this)
 
-      override def preStart(): Unit = {
+      override def preStart(): Unit =
         onResult(reader.deletedTo(persistenceId)) { deletedTo =>
           // lowest possible seqNr is 1
           expectedSeqNr = math.max(deletedTo + 1, math.max(fromSeqNr, 1))
@@ -114,7 +115,6 @@ private[scylladb] final class EventsByPersistenceIdStage(
             refreshInterval.foreach(interval => scheduleWithFixedDelay(Poll, Polling.initialDelay(interval), interval))
           }
         }
-      }
 
       override def onPull(): Unit = continue()
 
@@ -147,11 +147,11 @@ private[scylladb] final class EventsByPersistenceIdStage(
 
       /** Goes on with the current page, until downstream has an event or a new query has been started. */
       @tailrec private def continue(): Unit = state match {
-        case _: ReadingPage if reachedEnd                                            => completeStage()
-        case ReadingPage(page, purpose, rowsSeen) if isExhausted(page)               => queryFinished(purpose, rowsSeen)
-        case ReadingPage(page, purpose, rowsSeen) if page.remaining() == 0           => fetchNextPage(page, purpose, rowsSeen)
-        case ReadingPage(page, _, _) if isAvailable(out)                             =>
-          val row = page.one()
+        case _: ReadingPage if reachedEnd                                  => completeStage()
+        case ReadingPage(page, purpose, rowsSeen) if isExhausted(page)     => queryFinished(purpose, rowsSeen)
+        case ReadingPage(page, purpose, rowsSeen) if page.remaining() == 0 => fetchNextPage(page, purpose, rowsSeen)
+        case ReadingPage(page, _, _) if isAvailable(out)                   =>
+          val row        = page.one()
           val sequenceNr = row.getLong("sequence_nr")
           if (sequenceNr > expectedSeqNr && settings.gapFreeSequenceNumbers) startMissingEventSearch(sequenceNr)
           else {
@@ -218,7 +218,8 @@ private[scylladb] final class EventsByPersistenceIdStage(
                 "[{}] Gap found! Expected seqNr [{}], continuing in partition [{}]",
                 persistenceId,
                 expectedSeqNr,
-                candidate)
+                candidate
+              )
               partition = candidate
               query(SamePartition)
             } else searchPartitionAfterGap(candidate + 1, remaining - 1)
@@ -237,8 +238,10 @@ private[scylladb] final class EventsByPersistenceIdStage(
           failStage(
             new IllegalStateException(
               s"Sequence number [$expectedSeqNr] still missing after " +
-              s"[${settings.eventsByPersistenceIdEventTimeout.toCoarsest}], " +
-              s"saw unexpected seqNr [$sawSeqNr] for persistenceId [$persistenceId]."))
+                s"[${settings.eventsByPersistenceIdEventTimeout.toCoarsest}], " +
+                s"saw unexpected seqNr [$sawSeqNr] for persistenceId [$persistenceId]."
+            )
+          )
         case _ => query(MissingEvent(partitionNr(expectedSeqNr, partitionSize)))
       }
 

@@ -18,7 +18,7 @@ package com.naturaltransformation.pekko.scylladb.journal
 import scala.concurrent.duration.FiniteDuration
 
 import org.apache.pekko.actor.Props
-import org.apache.pekko.actor.{ Actor, ActorRef }
+import org.apache.pekko.actor.{Actor, ActorRef}
 import org.apache.pekko.annotation.InternalApi
 
 /**
@@ -38,8 +38,10 @@ import org.apache.pekko.annotation.InternalApi
 
   def receive = {
     case Tick =>
-      for ((msg, clients) <- repeated;
-        client <- clients) {
+      for (
+        (msg, clients) <- repeated;
+        client         <- clients
+      ) {
         delegate.tell(msg, client)
       }
       seen.clear()

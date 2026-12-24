@@ -30,10 +30,11 @@ import com.naturaltransformation.pekko.scylladb.getListFromConfig
  * @param tablets whether the keyspace uses tablets. `None` leaves it to the server.
  */
 private[scylladb] final case class KeyspaceSettings(
-    name: String,
-    autoCreate: Boolean,
-    replication: Replication,
-    tablets: Option[Boolean]) {
+  name: String,
+  autoCreate: Boolean,
+  replication: Replication,
+  tablets: Option[Boolean]
+) {
 
   def createStatement: String = {
     val tabletsOption = tablets.fold("")(enabled => s"\n  AND tablets = {'enabled': $enabled}")
@@ -50,15 +51,16 @@ private[scylladb] object KeyspaceSettings {
       Cql.validIdentifier("keyspace", config.getString("keyspace")),
       config.getBoolean("keyspace-autocreate"),
       replication,
-      tabletsFor(replication, config.getString("tablets")))
+      tabletsFor(replication, config.getString("tablets"))
+    )
   }
 
   private def tabletsFor(replication: Replication, setting: String): Option[Boolean] = {
     val requested = setting.toLowerCase(Locale.ROOT) match {
-      case "default"      => None
-      case "on" | "true"  => Some(true)
+      case "default"       => None
+      case "on" | "true"   => Some(true)
       case "off" | "false" => Some(false)
-      case other          => throw new IllegalArgumentException(s"tablets must be default, on or off, but was [$other]")
+      case other           => throw new IllegalArgumentException(s"tablets must be default, on or off, but was [$other]")
     }
     replication match {
       // ScyllaDB uses tablets by default, and rejects SimpleStrategy for them. So turn them off.
@@ -112,6 +114,7 @@ private[scylladb] object Replication {
       case Array(dataCenter, factor) if dataCenter.nonEmpty && Try(factor.toInt).isSuccess => dataCenter -> factor.toInt
       case _                                                                               =>
         throw new IllegalArgumentException(
-          s"A data-center-replication-factor must have the form dataCenterName:replicationFactor, but was [$text].")
+          s"A data-center-replication-factor must have the form dataCenterName:replicationFactor, but was [$text]."
+        )
     }
 }

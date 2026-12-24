@@ -16,7 +16,7 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.util.UUID
 
 import scala.collection.immutable
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
@@ -28,9 +28,9 @@ import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
 import org.apache.pekko.actor.ExtendedActorSystem
 import org.apache.pekko.persistence.query._
 import org.apache.pekko.persistence.query.scaladsl._
-import org.apache.pekko.persistence.{ Persistence, PersistentRepr }
-import org.apache.pekko.stream.scaladsl.{ Flow, Source }
-import org.apache.pekko.{ Done, NotUsed }
+import org.apache.pekko.persistence.{Persistence, PersistentRepr}
+import org.apache.pekko.stream.scaladsl.{Flow, Source}
+import org.apache.pekko.{Done, NotUsed}
 
 object ScyllaReadJournal {
 
@@ -69,25 +69,20 @@ final class ScyllaReadJournal private[query] (system: ExtendedActorSystem, confi
 
   // shared config is one level above the query plugin specific
   private val plugin = new PluginContext(system, configPath.stripSuffix(".query"))
-  import plugin.settings.{ eventsByTagSettings, querySettings }
+  import plugin.settings.{eventsByTagSettings, querySettings}
 
   private implicit val ec: ExecutionContext = system.dispatchers.lookup(querySettings.pluginDispatcher)
 
   // event adapters are defined in the write section
   private val eventAdapters = Persistence(system).adaptersFor(s"${plugin.configPath}.journal")
-  private val serialization = new EventSerialization(
-    system,
-    eventsByTagSettings.bucketSize,
-    async = querySettings.deserializationParallelism > 1)
+  private val serialization =
+    new EventSerialization(system, eventsByTagSettings.bucketSize, async = querySettings.deserializationParallelism > 1)
 
-  private val eventsOfPersistenceId = new PersistenceIdEvents(
-    plugin.session,
-    plugin.statements,
-    plugin.settings,
-    querySettings.readProfile)
+  private val eventsOfPersistenceId =
+    new PersistenceIdEvents(plugin.session, plugin.statements, plugin.settings, querySettings.readProfile)
   private val tagViews =
     new TagViews(system, plugin.session, plugin.statements, eventsByTagSettings, querySettings.readProfile)
-  private val eventsOfTag = new TagEvents(system, tagViews, plugin.settings)
+  private val eventsOfTag       = new TagEvents(system, tagViews, plugin.settings)
   private val allPersistenceIds = new AllPersistenceIds(plugin)
 
   /** Data Access Object for arbitrary queries or updates. */
@@ -221,9 +216,10 @@ final class ScyllaReadJournal private[query] (system: ExtendedActorSystem, confi
    * stored events is provided by `currentEventsByPersistenceId`.
    */
   override def eventsByPersistenceId(
-      persistenceId: String,
-      fromSequenceNr: Long,
-      toSequenceNr: Long): Source[EventEnvelope, NotUsed] =
+    persistenceId: String,
+    fromSequenceNr: Long,
+    toSequenceNr: Long
+  ): Source[EventEnvelope, NotUsed] =
     eventsOfPersistenceId
       .live(persistenceId, fromSequenceNr, toSequenceNr)(serialization.persistentReprAndOffset)
       .mapConcat { case (event, offset) => toEnvelopes(event, offset) }
@@ -235,9 +231,10 @@ final class ScyllaReadJournal private[query] (system: ExtendedActorSystem, confi
    * stored after the query is completed are not included in the event stream.
    */
   override def currentEventsByPersistenceId(
-      persistenceId: String,
-      fromSequenceNr: Long,
-      toSequenceNr: Long): Source[EventEnvelope, NotUsed] =
+    persistenceId: String,
+    fromSequenceNr: Long,
+    toSequenceNr: Long
+  ): Source[EventEnvelope, NotUsed] =
     eventsOfPersistenceId
       .current(persistenceId, fromSequenceNr, toSequenceNr)(serialization.persistentReprAndOffset)
       .mapConcat { case (event, offset) => toEnvelopes(event, offset) }

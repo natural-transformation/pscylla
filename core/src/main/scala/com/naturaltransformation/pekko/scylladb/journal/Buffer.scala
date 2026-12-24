@@ -14,7 +14,7 @@ package com.naturaltransformation.pekko.scylladb.journal
 import java.util.UUID
 
 import com.naturaltransformation.pekko.scylladb.util.TimeUuids
-import com.naturaltransformation.pekko.scylladb.{ PersistenceId, TagPidSequenceNr }
+import com.naturaltransformation.pekko.scylladb.{PersistenceId, TagPidSequenceNr}
 
 import org.apache.pekko.actor.ActorRef
 
@@ -27,8 +27,8 @@ import org.apache.pekko.actor.ActorRef
  */
 private[scylladb] final case class AwaitingWrite(events: Seq[(Serialized, TagPidSequenceNr)], ack: Option[ActorRef]) {
   def persistenceId: PersistenceId = events.head._1.persistenceId
-  def timeUuid: UUID = events.head._1.timeUuid
-  def timeBucket: TimeBucket = events.head._1.timeBucket
+  def timeUuid: UUID               = events.head._1.timeUuid
+  def timeBucket: TimeBucket       = events.head._1.timeBucket
 }
 
 /**
@@ -45,11 +45,12 @@ private[scylladb] final case class AwaitingWrite(events: Seq[(Serialized, TagPid
  * @param size number of events in `nextBatch` and `pending`
  */
 private[scylladb] final case class Buffer(
-    batchSize: Int,
-    size: Int,
-    nextBatch: Vector[AwaitingWrite],
-    pending: Vector[AwaitingWrite],
-    writeRequired: Boolean) {
+  batchSize: Int,
+  size: Int,
+  nextBatch: Vector[AwaitingWrite],
+  pending: Vector[AwaitingWrite],
+  writeRequired: Boolean
+) {
   import Buffer._
   require(batchSize > 0)
 
@@ -64,12 +65,13 @@ private[scylladb] final case class Buffer(
    * the write that is in progress.
    */
   def removeDuringWrite(persistenceId: PersistenceId): Buffer = {
-    val remainingBatch = nextBatch.filterNot(_.persistenceId == persistenceId)
+    val remainingBatch   = nextBatch.filterNot(_.persistenceId == persistenceId)
     val remainingPending = pending.filterNot(_.persistenceId == persistenceId)
     copy(
       size = eventCount(remainingBatch) + eventCount(remainingPending),
       nextBatch = remainingBatch,
-      pending = remainingPending)
+      pending = remainingPending
+    )
   }
 
   /** Removes the events of a persistence id while no write is in progress. */
@@ -112,7 +114,8 @@ private[scylladb] final case class Buffer(
           size = newSize,
           nextBatch = nextBatch :+ AwaitingWrite(forNextWrite, None),
           pending = Vector(AwaitingWrite(forPending, write.ack)),
-          writeRequired = true)
+          writeRequired = true
+        )
       } else {
         copy(size = newSize, nextBatch = nextBatch :+ write, writeRequired = newSize == batchSize)
       }
@@ -124,12 +127,11 @@ private[scylladb] final case class Buffer(
     copy(size = size + write.events.size, pending = pending :+ write, writeRequired = true)
 
   /** Discards the events that have been written, and takes pending events for the next batch. */
-  def writeComplete(): Buffer = {
+  def writeComplete(): Buffer =
     // this could be more efficient by adding until a write is required but this is simpler and
     // pending is expected to be small unless the database is falling behind
     // nextBatch has just been written and is bounded by batchSize, so what is left is the rest of size
     rebuild(pending, size - eventCount(nextBatch))
-  }
 
   /** Keeps the events that could not be written for the next batch. */
   def writeFailed(): Buffer = rebuilt
@@ -147,7 +149,7 @@ private[scylladb] final case class Buffer(
    */
   private def rebuild(writes: Vector[AwaitingWrite], totalSize: Int): Buffer = {
     var buffer = empty(batchSize)
-    var i = 0
+    var i      = 0
     while (!buffer.shouldWrite() && i < writes.size) {
       buffer = buffer.add(writes(i))
       i += 1

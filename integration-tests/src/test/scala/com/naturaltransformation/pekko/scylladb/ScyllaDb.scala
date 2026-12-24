@@ -20,7 +20,7 @@ import java.net.InetSocketAddress
 import java.time.Duration
 
 import com.datastax.oss.driver.api.core.CqlSession
-import com.datastax.oss.driver.api.core.config.{ DefaultDriverOption, DriverConfigLoader }
+import com.datastax.oss.driver.api.core.config.{DefaultDriverOption, DriverConfigLoader}
 
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
@@ -55,7 +55,8 @@ object ScyllaDb {
           .withDuration(DefaultDriverOption.CONNECTION_CONNECT_TIMEOUT, Duration.ofSeconds(30))
           .withDuration(DefaultDriverOption.CONNECTION_INIT_QUERY_TIMEOUT, Duration.ofSeconds(30))
           .withBoolean(DefaultDriverOption.CONNECTION_ADVANCED_SHARD_AWARENESS_ENABLED, false)
-          .build())
+          .build()
+      )
       .build()
   }
 
@@ -71,7 +72,8 @@ object ScyllaDb {
     container.addExposedPort(9042)
     container.setCommand("--smp 2 --memory 2G --overprovisioned 1 --developer-mode 1")
     container.setWaitStrategy(
-      Wait.forLogMessage(".*Starting listening for CQL clients.*", 1).withStartupTimeout(Duration.ofMinutes(3)))
+      Wait.forLogMessage(".*Starting listening for CQL clients.*", 1).withStartupTimeout(Duration.ofMinutes(3))
+    )
     container
   }
 }

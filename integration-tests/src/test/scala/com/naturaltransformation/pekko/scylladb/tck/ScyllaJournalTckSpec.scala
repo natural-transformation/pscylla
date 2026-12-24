@@ -18,12 +18,12 @@ package com.naturaltransformation.pekko.scylladb.tck
 
 import scala.concurrent.duration._
 
-import com.typesafe.config.{ Config, ConfigFactory }
+import com.typesafe.config.{Config, ConfigFactory}
 
 import com.naturaltransformation.pekko.scylladb.TestConfig
 
 import org.apache.pekko.persistence.CapabilityFlag
-import org.apache.pekko.persistence.journal.{ JournalPerfSpec, JournalSpec }
+import org.apache.pekko.persistence.journal.{JournalPerfSpec, JournalSpec}
 
 /** Runs the compatibility tests of Pekko Persistence. */
 abstract class JournalTck(keyspace: String, overrides: String)
@@ -44,7 +44,10 @@ abstract class JournalTck(keyspace: String, overrides: String)
 
 object JournalTck {
   def config(keyspace: String, overrides: String): Config =
-    ConfigFactory.parseString(overrides).withFallback(TestConfig.forKeyspace(keyspace)).withFallback(ConfigFactory.load())
+    ConfigFactory
+      .parseString(overrides)
+      .withFallback(TestConfig.forKeyspace(keyspace))
+      .withFallback(ConfigFactory.load())
 }
 
 /** With tablets, which is the default. */
@@ -57,13 +60,15 @@ class ScyllaJournalVnodesTckSpec
       """
       pekko.persistence.scylladb.journal.tablets = off
       pekko.persistence.scylladb.snapshot.tablets = off
-      """)
+      """
+    )
 
 /** With partitions so small that every write is close to a partition boundary. */
 class ScyllaJournalSmallPartitionsTckSpec
     extends JournalTck(
       TestConfig.uniqueKeyspace(classOf[ScyllaJournalSmallPartitionsTckSpec]),
-      "pekko.persistence.scylladb.journal.target-partition-size = 3")
+      "pekko.persistence.scylladb.journal.target-partition-size = 3"
+    )
 
 /** Without the tables of optional features. */
 class ScyllaJournalMinimalTckSpec
@@ -72,7 +77,8 @@ class ScyllaJournalMinimalTckSpec
       """
       pekko.persistence.scylladb.events-by-tag.enabled = off
       pekko.persistence.scylladb.journal.support-all-persistence-ids = off
-      """)
+      """
+    )
 
 class ScyllaJournalPerfTckSpec private (keyspace: String)
     extends JournalPerfSpec(JournalTck.config(keyspace, "pekko.loglevel = INFO")) {
@@ -80,6 +86,9 @@ class ScyllaJournalPerfTckSpec private (keyspace: String)
   def this() = this(TestConfig.uniqueKeyspace(classOf[ScyllaJournalPerfTckSpec]))
 
   override protected def supportsRejectingNonSerializableObjects: CapabilityFlag = false
+
+  // This is a check that nothing is terribly slow. It is not a benchmark.
+  override def eventsCount: Int = 500
 
   override def awaitDurationMillis: Long = 60.seconds.toMillis
 

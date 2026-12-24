@@ -11,14 +11,14 @@
 
 package com.naturaltransformation.pekko.scylladb.session
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.FutureConverters._
 import scala.util.Failure
 
 import com.datastax.oss.driver.api.core.CqlSession
-import com.typesafe.config.{ Config, ConfigFactory }
+import com.typesafe.config.{Config, ConfigFactory}
 
-import org.apache.pekko.actor.{ ActorSystem, ExtendedActorSystem }
+import org.apache.pekko.actor.{ActorSystem, ExtendedActorSystem}
 
 /**
  * Opens the driver session. By default the [[DefaultSessionProvider]] builds it from configuration properties.
@@ -50,23 +50,22 @@ object CqlSessionProvider {
   /** Create the `CqlSessionProvider` that is defined in the `session-provider` config property. */
   def apply(system: ExtendedActorSystem, config: Config): CqlSessionProvider = {
     val className = config.getString("session-provider")
-    val params = List(classOf[ActorSystem] -> system, classOf[Config] -> config)
+    val params    = List(classOf[ActorSystem] -> system, classOf[Config] -> config)
 
     def instantiate(args: List[(Class[?], AnyRef)]) =
       system.dynamicAccess.createInstanceFor[CqlSessionProvider](className, args)
 
-    instantiate(params)
-      .recoverWith { case _: NoSuchMethodException => instantiate(params.take(1)) }
-      .recoverWith { case _: NoSuchMethodException => instantiate(Nil) }
-      .recoverWith {
-        case ex: Exception =>
-          Failure(
-            new IllegalArgumentException(
-              s"Unable to create CqlSessionProvider instance for class [$className], " +
-              "tried constructor with ActorSystem and Config, only ActorSystem, and no parameters",
-              ex))
-      }
-      .get
+    instantiate(params).recoverWith { case _: NoSuchMethodException => instantiate(params.take(1)) }.recoverWith {
+      case _: NoSuchMethodException => instantiate(Nil)
+    }.recoverWith { case ex: Exception =>
+      Failure(
+        new IllegalArgumentException(
+          s"Unable to create CqlSessionProvider instance for class [$className], " +
+            "tried constructor with ActorSystem and Config, only ActorSystem, and no parameters",
+          ex
+        )
+      )
+    }.get
   }
 
   /**
@@ -74,9 +73,9 @@ object CqlSessionProvider {
    * The `datastax-java-driver` configuration section is also used as fallback.
    */
   def driverConfig(system: ActorSystem, config: Config): Config = {
-    val defaultPath = "datastax-java-driver"
+    val defaultPath      = "datastax-java-driver"
     val driverConfigPath = config.getString("datastax-java-driver-config")
-    val fallback =
+    val fallback         =
       if (driverConfigPath == defaultPath) ConfigFactory.empty()
       else system.settings.config.getConfig(defaultPath)
     system.settings.config.getConfig(driverConfigPath).withFallback(fallback)

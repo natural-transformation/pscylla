@@ -11,11 +11,11 @@
 
 package com.naturaltransformation.pekko.scylladb.healthcheck
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.util.control.NonFatal
 
 import com.naturaltransformation.pekko.scylladb.journal.JournalStatus
-import com.naturaltransformation.pekko.scylladb.{ PluginContext, PluginSettings }
+import com.naturaltransformation.pekko.scylladb.{PluginContext, PluginSettings}
 
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.event.Logging
@@ -28,9 +28,9 @@ import org.apache.pekko.pattern.timeout
  */
 final class ScyllaHealthCheck(system: ActorSystem) extends (() => Future[Boolean]) {
 
-  private val log = Logging(system, classOf[ScyllaHealthCheck])
+  private val log      = Logging(system, classOf[ScyllaHealthCheck])
   private val settings = PluginSettings(system).healthCheckSettings
-  private val plugin = new PluginContext(system, settings.pluginLocation)
+  private val plugin   = new PluginContext(system, settings.pluginLocation)
 
   private implicit val ec: ExecutionContext =
     system.dispatchers.lookup(s"${settings.pluginLocation}.journal.plugin-dispatcher")
@@ -42,9 +42,8 @@ final class ScyllaHealthCheck(system: ActorSystem) extends (() => Future[Boolean
     } else
       timeout(settings.timeout, system.scheduler)(plugin.session.selectOne(settings.healthCheckCql))
         .map(_ => true)
-        .recover {
-          case NonFatal(e) =>
-            log.warning("Failed to execute health check due to: {}", e)
-            false
+        .recover { case NonFatal(e) =>
+          log.warning("Failed to execute health check due to: {}", e)
+          false
         }
 }

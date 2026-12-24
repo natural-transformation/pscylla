@@ -13,7 +13,7 @@ package com.naturaltransformation.pekko.scylladb.snapshot
 
 import com.typesafe.config.Config
 
-import com.naturaltransformation.pekko.scylladb.schema.{ Cql, KeyspaceSettings, TableOptions }
+import com.naturaltransformation.pekko.scylladb.schema.{Cql, KeyspaceSettings, TableOptions}
 
 /** INTERNAL API */
 private[scylladb] final class SnapshotSettings(config: Config) {
@@ -21,12 +21,12 @@ private[scylladb] final class SnapshotSettings(config: Config) {
   private val snapshotConfig = config.getConfig("snapshot")
 
   val writeProfile: String = snapshotConfig.getString("write-profile")
-  val readProfile: String = snapshotConfig.getString("read-profile")
+  val readProfile: String  = snapshotConfig.getString("read-profile")
 
   val keyspace: KeyspaceSettings = KeyspaceSettings(snapshotConfig)
-  val tablesAutoCreate: Boolean = snapshotConfig.getBoolean("tables-autocreate")
+  val tablesAutoCreate: Boolean  = snapshotConfig.getBoolean("tables-autocreate")
 
-  val table: String = Cql.validIdentifier("table", snapshotConfig.getString("table"))
+  val table: String              = Cql.validIdentifier("table", snapshotConfig.getString("table"))
   val tableOptions: TableOptions = TableOptions(snapshotConfig, "table-compaction-strategy")
 
   val maxLoadAttempts: Int = snapshotConfig.getInt("max-load-attempts")

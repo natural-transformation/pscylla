@@ -11,11 +11,11 @@
 
 package com.naturaltransformation.pekko.scylladb
 
-import java.util.{ List => JList }
+import java.util.{List => JList}
 
 import scala.jdk.CollectionConverters._
 
-import com.naturaltransformation.pekko.scylladb.schema.{ JournalSchema, SnapshotSchema }
+import com.naturaltransformation.pekko.scylladb.schema.{JournalSchema, SnapshotSchema}
 
 import org.apache.pekko.actor.ClassicActorSystemProvider
 
@@ -30,7 +30,7 @@ final class ScyllaSchema(systemProvider: ClassicActorSystemProvider, configPath:
 
   private val settings =
     PluginSettings(systemProvider.classicSystem, systemProvider.classicSystem.settings.config.getConfig(configPath))
-  private val journal = new JournalSchema(settings)
+  private val journal   = new JournalSchema(settings)
   private val snapshots = new SnapshotSchema(settings.snapshotSettings)
 
   def createJournalKeyspaceStatement: String = journal.createKeyspace

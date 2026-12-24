@@ -16,12 +16,12 @@ import scala.concurrent.Future
 import scala.concurrent.duration._
 import scala.jdk.CollectionConverters._
 import scala.jdk.FutureConverters._
-import scala.util.{ Failure, Success, Try }
+import scala.util.{Failure, Success, Try}
 
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet
 
 import org.apache.pekko.stream.stage._
-import org.apache.pekko.stream.{ Attributes, Outlet, SourceShape }
+import org.apache.pekko.stream.{Attributes, Outlet, SourceShape}
 
 /** INTERNAL API */
 private[scylladb] object AllPersistenceIdsStage {
@@ -35,9 +35,9 @@ private[scylladb] object AllPersistenceIdsStage {
  * @param select reads the first page of the rows. There can be several rows with the same persistence id.
  */
 private[scylladb] final class AllPersistenceIdsStage(
-    refreshInterval: Option[FiniteDuration],
-    select: () => Future[AsyncResultSet])
-    extends GraphStage[SourceShape[String]] {
+  refreshInterval: Option[FiniteDuration],
+  select: () => Future[AsyncResultSet]
+) extends GraphStage[SourceShape[String]] {
   import AllPersistenceIdsStage._
 
   private val out: Outlet[String] = Outlet("AllPersistenceIds.out")
@@ -47,11 +47,11 @@ private[scylladb] final class AllPersistenceIdsStage(
   override def createLogic(inheritedAttributes: Attributes): GraphStageLogic =
     new TimerGraphStageLogic(shape) with OutHandler {
 
-      private var known = Set.empty[String]
+      private var known  = Set.empty[String]
       private var buffer = Queue.empty[String]
       // the page after the last one that has been read, if there is one
       private var nextPage: Option[() => Future[AsyncResultSet]] = None
-      private var queryInProgress = false
+      private var queryInProgress                                = false
 
       setHandler(out, this)
 
@@ -86,9 +86,9 @@ private[scylladb] final class AllPersistenceIdsStage(
           case None    =>
             // The page can be empty, or have only known ids. So go on until the last page.
             if (!queryInProgress) nextPage match {
-              case Some(fetch)                       => read(fetch)
+              case Some(fetch)                     => read(fetch)
               case None if refreshInterval.isEmpty => completeStage()
-              case None                              => // wait for the next poll
+              case None                            => // wait for the next poll
             }
         }
 

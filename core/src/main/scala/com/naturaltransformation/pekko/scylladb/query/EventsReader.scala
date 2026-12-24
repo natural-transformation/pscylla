@@ -11,13 +11,13 @@
 
 package com.naturaltransformation.pekko.scylladb.query
 
-import java.lang.{ Long => JLong }
+import java.lang.{Long => JLong}
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet
 
-import com.naturaltransformation.pekko.scylladb.journal.{ JournalStatements, SequenceNrs }
+import com.naturaltransformation.pekko.scylladb.journal.{JournalStatements, SequenceNrs}
 import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
 
 /** INTERNAL API: what [[EventsByPersistenceIdStage]] needs from the database. */
@@ -35,14 +35,15 @@ private[scylladb] trait EventsReader {
 
 /** INTERNAL API: reads the messages table. */
 private[scylladb] final class MessagesReader(
-    session: ScyllaSession,
-    statements: JournalStatements,
-    sequenceNrs: SequenceNrs,
-    readProfile: String)(implicit ec: ExecutionContext)
+  session: ScyllaSession,
+  statements: JournalStatements,
+  sequenceNrs: SequenceNrs,
+  readProfile: String
+)(implicit ec: ExecutionContext)
     extends EventsReader {
 
   private val selectMessages = session.prepareOnce(statements.selectMessages)
-  private val selectHighest = session.prepareOnce(statements.selectHighestSequenceNr)
+  private val selectHighest  = session.prepareOnce(statements.selectHighestSequenceNr)
 
   /** Prepares the statements, to be ready for the first query. */
   def initialize(): Unit = {
@@ -55,7 +56,8 @@ private[scylladb] final class MessagesReader(
   override def events(persistenceId: String, partition: Long, from: Long, to: Long): Future[AsyncResultSet] =
     selectMessages.futureResult().flatMap { ps =>
       session.firstPage(
-        ps.bind(persistenceId, partition: JLong, from: JLong, to: JLong).setExecutionProfileName(readProfile))
+        ps.bind(persistenceId, partition: JLong, from: JLong, to: JLong).setExecutionProfileName(readProfile)
+      )
     }
 
   override def hasEvents(persistenceId: String, partition: Long): Future[Boolean] =

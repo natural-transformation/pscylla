@@ -13,13 +13,13 @@ package com.naturaltransformation.pekko.scylladb.session
 
 import java.util.concurrent.ConcurrentHashMap
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters._
 
 import com.datastax.oss.driver.api.core.CqlSession
 
 import org.apache.pekko.Done
-import org.apache.pekko.actor.{ ExtendedActorSystem, Extension, ExtensionId, ExtensionIdProvider }
+import org.apache.pekko.actor.{ExtendedActorSystem, Extension, ExtensionId, ExtensionIdProvider}
 import org.apache.pekko.event.Logging
 
 /**
@@ -38,7 +38,7 @@ private[scylladb] object ScyllaSessionRegistry extends ExtensionId[ScyllaSession
 
 private[scylladb] final class ScyllaSessionRegistry(system: ExtendedActorSystem) extends Extension {
 
-  private val log = Logging(system, classOf[ScyllaSession])
+  private val log      = Logging(system, classOf[ScyllaSession])
   private val sessions = new ConcurrentHashMap[String, ScyllaSession]
 
   /**
@@ -61,8 +61,8 @@ private[scylladb] final class ScyllaSessionRegistry(system: ExtendedActorSystem)
     sessions.computeIfAbsent(configPath, _ => createSession(configPath, init))
 
   private def createSession(configPath: String, init: CqlSession => Future[Done]): ScyllaSession = {
-    val config = system.settings.config.getConfig(configPath)
-    val provider = CqlSessionProvider(system, config)
+    val config                        = system.settings.config.getConfig(configPath)
+    val provider                      = CqlSessionProvider(system, config)
     implicit val ec: ExecutionContext = system.dispatchers.lookup(config.getString("session-dispatcher"))
 
     def connect(): Future[CqlSession] = {

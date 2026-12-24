@@ -11,7 +11,7 @@
 
 package com.naturaltransformation.pekko.scylladb.schema
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.FutureConverters._
 import scala.util.control.NonFatal
 
@@ -30,31 +30,35 @@ private[scylladb] object SchemaCreation {
    *
    * A failure is logged, but doesn't fail the returned `Future`. Another node may have created the schema.
    */
-  def createAll(settings: PluginSettings, log: LoggingAdapter)(session: CqlSession)(
-      implicit ec: ExecutionContext): Future[Done] = {
-    val journal = new JournalSchema(settings)
+  def createAll(settings: PluginSettings, log: LoggingAdapter)(
+    session: CqlSession
+  )(implicit ec: ExecutionContext): Future[Done] = {
+    val journal   = new JournalSchema(settings)
     val snapshots = new SnapshotSchema(settings.snapshotSettings)
     for {
       _ <- create(
-        "journal",
-        statementsIf(settings.journalSettings.keyspace.autoCreate, List(journal.createKeyspace)) :::
-        statementsIf(settings.journalSettings.tablesAutoCreate, journal.createEnabledTables),
-        session,
-        log)
+             "journal",
+             statementsIf(settings.journalSettings.keyspace.autoCreate, List(journal.createKeyspace)) :::
+               statementsIf(settings.journalSettings.tablesAutoCreate, journal.createEnabledTables),
+             session,
+             log
+           )
       _ <- create(
-        "snapshot",
-        statementsIf(settings.snapshotSettings.keyspace.autoCreate, List(snapshots.createKeyspace)) :::
-        statementsIf(settings.snapshotSettings.tablesAutoCreate, List(snapshots.createSnapshots)),
-        session,
-        log)
+             "snapshot",
+             statementsIf(settings.snapshotSettings.keyspace.autoCreate, List(snapshots.createKeyspace)) :::
+               statementsIf(settings.snapshotSettings.tablesAutoCreate, List(snapshots.createSnapshots)),
+             session,
+             log
+           )
     } yield Done
   }
 
   private def statementsIf(enabled: Boolean, statements: => List[String]): List[String] =
     if (enabled) statements else Nil
 
-  private def create(what: String, statements: List[String], session: CqlSession, log: LoggingAdapter)(
-      implicit ec: ExecutionContext): Future[Done] =
+  private def create(what: String, statements: List[String], session: CqlSession, log: LoggingAdapter)(implicit
+    ec: ExecutionContext
+  ): Future[Done] =
     if (statements.isEmpty) Future.successful(Done)
     else {
       // The driver reloads its schema metadata after every change. Do that once, at the end.
@@ -63,8 +67,8 @@ private[scylladb] object SchemaCreation {
         .foldLeft(Future.successful(())) { (previous, statement) =>
           previous.flatMap(_ => session.executeAsync(statement).asScala.map(_ => ()))
         }
-        .recover {
-          case NonFatal(e) => log.warning("Failed to create {} keyspace and tables: {}", what, e)
+        .recover { case NonFatal(e) =>
+          log.warning("Failed to create {} keyspace and tables: {}", what, e)
         }
         .map { _ =>
           session.setSchemaMetadataEnabled(null)

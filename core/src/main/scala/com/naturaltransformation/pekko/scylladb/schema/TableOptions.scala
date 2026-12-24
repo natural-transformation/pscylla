@@ -31,20 +31,22 @@ import com.typesafe.config.Config
  * @param timeToLiveSeconds after how many seconds rows expire, if they do
  */
 private[scylladb] final case class TableOptions(
-    compaction: Map[String, String],
-    gcGraceSeconds: Long,
-    tombstoneGcMode: Option[String],
-    timeToLiveSeconds: Option[Long]) {
+  compaction: Map[String, String],
+  gcGraceSeconds: Long,
+  tombstoneGcMode: Option[String],
+  timeToLiveSeconds: Option[Long]
+) {
 
   /** The options after the `WITH` keyword. */
   def cql: String = {
     val (className, options) = compaction.toList.sorted.partition(_._1 == "class")
-    val compactionOptions = Cql.map((className ++ options).map { case (key, value) => key -> Cql.literal(value) })
+    val compactionOptions    = Cql.map((className ++ options).map { case (key, value) => key -> Cql.literal(value) })
     List(
       Some(s"gc_grace_seconds = $gcGraceSeconds"),
       tombstoneGcMode.map(mode => s"tombstone_gc = ${Cql.map(List("mode" -> Cql.literal(mode)))}"),
       timeToLiveSeconds.map(seconds => s"default_time_to_live = $seconds"),
-      Some(s"compaction = $compactionOptions")).flatten.mkString("\n  AND ")
+      Some(s"compaction = $compactionOptions")
+    ).flatten.mkString("\n  AND ")
   }
 }
 
@@ -67,15 +69,17 @@ private[scylladb] object TableOptions {
       compaction.root().unwrapped().asScala.map { case (key, value) => key -> value.toString }.toMap,
       config.getLong("gc-grace-seconds"),
       tombstoneGcMode(config.getString("tombstone-gc-mode")),
-      Option.when(config.hasPath("time-to-live"))(config.getDuration("time-to-live", TimeUnit.SECONDS)))
+      Option.when(config.hasPath("time-to-live"))(config.getDuration("time-to-live", TimeUnit.SECONDS))
+    )
   }
 
   private def tombstoneGcMode(setting: String): Option[String] =
     setting.toLowerCase(Locale.ROOT) match {
-      case "default"                           => None
+      case "default"                               => None
       case mode if TombstoneGcModes.contains(mode) => Some(mode)
-      case other                               =>
+      case other                                   =>
         throw new IllegalArgumentException(
-          s"tombstone-gc-mode must be default or one of ${TombstoneGcModes.toList.sorted.mkString(", ")}, but was [$other]")
+          s"tombstone-gc-mode must be default or one of ${TombstoneGcModes.toList.sorted.mkString(", ")}, but was [$other]"
+        )
     }
 }

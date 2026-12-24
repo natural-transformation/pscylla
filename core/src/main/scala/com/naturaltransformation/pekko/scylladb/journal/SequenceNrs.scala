@@ -11,20 +11,21 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
-import java.lang.{ Long => JLong }
+import java.lang.{Long => JLong}
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 
 import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
 
 /** INTERNAL API: reads which sequence numbers of a persistence id have been used, and which have been deleted. */
 private[scylladb] final class SequenceNrs(
-    session: ScyllaSession,
-    statements: JournalStatements,
-    settings: JournalSettings,
-    readProfile: String)(implicit ec: ExecutionContext) {
+  session: ScyllaSession,
+  statements: JournalStatements,
+  settings: JournalSettings,
+  readProfile: String
+)(implicit ec: ExecutionContext) {
 
-  private val selectHighest = session.prepareOnce(statements.selectHighestSequenceNrGreaterThan)
+  private val selectHighest   = session.prepareOnce(statements.selectHighestSequenceNrGreaterThan)
   private val selectDeletedTo = session.prepareOnce(statements.selectDeletedTo)
 
   /** Prepares the statements, to be ready for the first recovery. */
@@ -37,7 +38,7 @@ private[scylladb] final class SequenceNrs(
   def deletedTo(persistenceId: String): Future[Long] =
     if (settings.supportDeletes)
       for {
-        ps <- selectDeletedTo.futureResult()
+        ps  <- selectDeletedTo.futureResult()
         row <- session.selectOne(ps.bind(persistenceId).setExecutionProfileName(readProfile))
       } yield row.fold(0L)(_.getLong("deleted_to"))
     else Future.successful(0L)
@@ -51,9 +52,9 @@ private[scylladb] final class SequenceNrs(
     deletedTo(persistenceId).flatMap { deleted =>
       Partitions.highestSequenceNr(math.max(from, deleted), settings.targetPartitionSize) { (partition, floor) =>
         for {
-          ps <- selectHighest.futureResult()
+          ps   <- selectHighest.futureResult()
           bound = ps.bind(persistenceId, partition: JLong, floor: JLong)
-          row <- session.selectOne(bound.setExecutionProfileName(readProfile))
+          row  <- session.selectOne(bound.setExecutionProfileName(readProfile))
         } yield row.map(_.getLong("sequence_nr"))
       }
     }

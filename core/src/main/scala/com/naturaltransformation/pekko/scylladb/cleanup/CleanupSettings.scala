@@ -19,12 +19,12 @@ import scala.jdk.DurationConverters._
 import com.typesafe.config.Config
 
 final class CleanupSettings(config: Config) {
-  val pluginLocation: String = config.getString("plugin-location")
+  val pluginLocation: String           = config.getString("plugin-location")
   val operationTimeout: FiniteDuration = config.getDuration("operation-timeout", TimeUnit.MILLISECONDS).millis
 
   /** Java API: the same value as `operationTimeout`, as a `java.time.Duration`. */
   def getOperationTimeout: java.time.Duration = operationTimeout.toJava
 
   val logProgressEvery: Int = config.getInt("log-progress-every")
-  val dryRun: Boolean = config.getBoolean("dry-run")
+  val dryRun: Boolean       = config.getBoolean("dry-run")
 }

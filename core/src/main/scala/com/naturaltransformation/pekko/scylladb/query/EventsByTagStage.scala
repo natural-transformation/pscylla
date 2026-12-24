@@ -17,19 +17,19 @@ import scala.annotation.tailrec
 import scala.concurrent.Future
 import scala.concurrent.duration._
 import scala.jdk.FutureConverters._
-import scala.util.{ Failure, Success, Try }
+import scala.util.{Failure, Success, Try}
 
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
 import com.naturaltransformation.pekko.scylladb._
-import com.naturaltransformation.pekko.scylladb.journal.{ TagWriters, TimeBucket }
+import com.naturaltransformation.pekko.scylladb.journal.{TagWriters, TimeBucket}
 import com.naturaltransformation.pekko.scylladb.session.Pages.isExhausted
 import com.naturaltransformation.pekko.scylladb.util.TimeUuids
 
-import org.apache.pekko.cluster.pubsub.{ DistributedPubSub, DistributedPubSubMediator }
+import org.apache.pekko.cluster.pubsub.{DistributedPubSub, DistributedPubSubMediator}
 import org.apache.pekko.stream.stage._
-import org.apache.pekko.stream.{ Attributes, Outlet, SourceShape }
+import org.apache.pekko.stream.{Attributes, Outlet, SourceShape}
 
 /** INTERNAL API */
 private[scylladb] object EventsByTagStage {
@@ -47,17 +47,15 @@ private[scylladb] object EventsByTagStage {
   private case object Idle extends QueryState
 
   /** Waiting for a page. It is not used if `discard` is set, because a search for missing events comes first. */
-  private final case class InProgress(discard: Boolean) extends QueryState
+  private final case class InProgress(discard: Boolean)      extends QueryState
   private final case class ReadingPage(page: AsyncResultSet) extends QueryState
 
   /** Delivering the events of a search. */
   private final case class Delivering(events: List[TagViewRow]) extends QueryState
 
-  /** `updated` is when an event has been seen, as unix timestamp. */
-  private final case class Known(position: TagPosition, updated: Long)
-
   private case object Poll
   private case object OneOffPoll
+
   /** Events are announced one by one, and each one is only visible after the eventual consistency delay. */
   private final case class TagNotification(slot: Long)
   private case object Cleanup
@@ -78,17 +76,17 @@ private[scylladb] object EventsByTagStage {
  * @param refreshInterval how often a live query looks for new events. Current queries don't have it.
  */
 private[scylladb] final class EventsByTagStage(
-    tag: Tag,
-    start: EventsByTagStage.Start,
-    endOffset: Option[UUID],
-    refreshInterval: Option[FiniteDuration],
-    reader: TagViewReader,
-    settings: EventsByTagSettings,
-    querySettings: QuerySettings)
-    extends GraphStage[SourceShape[TagViewRow]] {
+  tag: Tag,
+  start: EventsByTagStage.Start,
+  endOffset: Option[UUID],
+  refreshInterval: Option[FiniteDuration],
+  reader: TagViewReader,
+  settings: EventsByTagSettings,
+  querySettings: QuerySettings
+) extends GraphStage[SourceShape[TagViewRow]] {
   import EventsByTagStage._
 
-  private val out: Outlet[TagViewRow] = Outlet("EventsByTag.out")
+  private val out: Outlet[TagViewRow]         = Outlet("EventsByTag.out")
   override val shape: SourceShape[TagViewRow] = SourceShape(out)
 
   override def createLogic(inheritedAttributes: Attributes): GraphStageLogic =
@@ -101,13 +99,12 @@ private[scylladb] final class EventsByTagStage(
       // Every row up to here has been read. Delayed events may appear before it, see backTrack.
       private var fromOffset = start.offset
       // upper limit for next query. Always kept at least the eventual consistency in the past
-      private var toOffset = currentToOffset()
-      // the last event of each persistence id
-      private var known = start.positions.map { case (pid, position) => pid -> Known(position, now()) }
+      private var toOffset                            = currentToOffset()
+      private var known                               = KnownPositions(start.positions, now())
       private var search: Option[MissingEventsSearch] = None
 
       private var backTrackInProgress = false
-      private var nextLongBackTrack = settings.backtrack.longInterval.map(Deadline.now + _)
+      private var nextLongBackTrack   = settings.backtrack.longInterval.map(Deadline.now + _)
 
       setHandler(out, this)
 
@@ -117,7 +114,8 @@ private[scylladb] final class EventsByTagStage(
           tag,
           settings.eventualConsistency.toCoarsest,
           formatOffset(fromOffset),
-          endOffset.map(formatOffset))
+          endOffset.map(formatOffset)
+        )
         if (settings.pubsubNotification.isFinite) subscribeToNotifications()
         query()
         refreshInterval.foreach(interval => scheduleWithFixedDelay(Poll, Polling.initialDelay(interval), interval))
@@ -130,7 +128,7 @@ private[scylladb] final class EventsByTagStage(
       override protected def onTimer(timerKey: Any): Unit = timerKey match {
         case Poll | OneOffPoll | TagNotification(_) =>
           if (state == Idle) search.fold(query())(continueSearch)
-        case Cleanup   => forgetOldPersistenceIds()
+        case Cleanup   => settings.cleanUpPersistenceIds.foreach(age => known = known.withoutOlderThan(age, now()))
         case BackTrack => backTrack()
         case other     => throw new IllegalStateException("Unexpected timerKey: " + other)
       }
@@ -191,14 +189,15 @@ private[scylladb] final class EventsByTagStage(
       }
 
       private def handle(event: TagViewRow): Unit =
-        known.get(event.persistenceId).map(_.position) match {
+        known.get(event.persistenceId) match {
           case Some(last) if event.tagPidSequenceNr == last.tagPidSequenceNr + 1 => emit(event)
           case Some(last) if event.tagPidSequenceNr <= last.tagPidSequenceNr     =>
             log.warning(
               "[{}] Duplicate sequence number. Expected sequence nr: {}. This will be dropped: {}",
               tag,
               last.tagPidSequenceNr + 1,
-              event)
+              event
+            )
             fromOffset = event.offset
           case Some(last) =>
             log.info("[{}] Missing event. Expected sequence nr: {}, actual: {}", tag, last.tagPidSequenceNr + 1, event)
@@ -216,7 +215,7 @@ private[scylladb] final class EventsByTagStage(
       private def emit(event: TagViewRow): Unit = {
         verbose(s"Emitting $event")
         fromOffset = event.offset
-        known = known.updated(event.persistenceId, Known(TagPosition(event.tagPidSequenceNr, event.offset), now()))
+        known = known.updated(event.persistenceId, TagPosition(event.tagPidSequenceNr, event.offset), now())
         push(out, event)
       }
 
@@ -232,7 +231,7 @@ private[scylladb] final class EventsByTagStage(
       private def queryFinished(): Unit = {
         state = Idle
         search match {
-          case Some(current)                                             => searchFinishedBucket(current)
+          case Some(current)                                                   => searchFinishedBucket(current)
           case None if currentBucket.inPast && !currentBucket.within(toOffset) =>
             fromOffset = Uuids.startOf(currentBucket.next().key)
             log.debug("[{}] Moving to next bucket: {}", tag, currentBucket)
@@ -251,11 +250,12 @@ private[scylladb] final class EventsByTagStage(
       private def startOfSearch: UUID = TimeUuids.max(Uuids.startOf(currentBucket.previous(1).key), start.offset)
 
       private def searchBefore(
-          event: TagViewRow,
-          first: TagPidSequenceNr,
-          mustExist: Boolean,
-          from: UUID,
-          timeout: FiniteDuration): Unit =
+        event: TagViewRow,
+        first: TagPidSequenceNr,
+        mustExist: Boolean,
+        from: UUID,
+        timeout: FiniteDuration
+      ): Unit =
         startSearch(missing = event.tagPidSequenceNr - first) {
           MissingEventsSearch.before(event, first, mustExist, from, settings.bucketSize, Deadline.now + timeout)
         }
@@ -315,7 +315,7 @@ private[scylladb] final class EventsByTagStage(
       private def searchFinished(finished: MissingEventsSearch): Unit = {
         // Set the positions to those after the events that are found. This is important
         // if another back track happens before all the events are delivered
-        known ++= finished.positions.map { case (pid, position) => pid -> Known(position, now()) }
+        known = known.updated(finished.positions, now())
         fromOffset = finished.continueFrom
         search = None
         state = Delivering(finished.result)
@@ -331,9 +331,9 @@ private[scylladb] final class EventsByTagStage(
       private def backTrack(): Unit =
         if (!backTrackInProgress) {
           backTrackInProgress = true
-          val fromMillis = Uuids.unixTimestamp(fromOffset)
+          val fromMillis            = Uuids.unixTimestamp(fromOffset)
           val startOfPreviousBucket = currentBucket.previous(1).key
-          val startMillis =
+          val startMillis           =
             if (nextLongBackTrack.exists(_.isOverdue())) {
               nextLongBackTrack = settings.backtrack.longInterval.map(Deadline.now + _)
               settings.backtrack.longPeriodMillis(fromMillis, startOfPreviousBucket)
@@ -350,58 +350,47 @@ private[scylladb] final class EventsByTagStage(
         }
 
       private def searchDelayed(positions: Map[PersistenceId, TagPosition], scannedFrom: UUID): Unit = {
-        def lastKnown(pid: PersistenceId): Option[TagPosition] = known.get(pid).map(_.position)
-
-        val delayed = positions.filter {
-          case (pid, position) => lastKnown(pid).forall(_.tagPidSequenceNr < position.tagPidSequenceNr)
-        }
+        val delayed = known.notSeen(positions)
         if (delayed.nonEmpty && search.isEmpty) {
           log.debug("[{}] The following persistence ids have delayed events: {}. Searching for them.", tag, delayed)
           // for new persistence ids look all the way back to the start of the previous bucket
-          val from = delayed.keys.map(lastKnown(_).fold(startOfSearch)(_.offset)).foldLeft(scannedFrom)(TimeUuids.min)
+          val from    = delayed.keys.map(known.get(_).fold(startOfSearch)(_.offset)).foldLeft(scannedFrom)(TimeUuids.min)
           val waiting = state match {
             case Delivering(events) => events
             case _                  => Nil
           }
-          val missing = delayed.map {
-            case (pid, position) => position.tagPidSequenceNr - lastKnown(pid).fold(0L)(_.tagPidSequenceNr)
+          val missing = delayed.toList.map { case (pid, position) =>
+            position.tagPidSequenceNr - known.get(pid).fold(0L)(_.tagPidSequenceNr)
           }
           startSearch(missing.sum) {
             MissingEventsSearch.delayed(
               last = delayed,
-              known = delayed.keys.flatMap(pid => lastKnown(pid).map(pid -> _)).toMap,
+              known = delayed.keys.flatMap(pid => known.get(pid).map(pid -> _)).toMap,
               allMustExist = !start.usingOffset,
               waiting,
               from,
               query = fromOffset,
               settings.bucketSize,
               requiredDeadline = Deadline.now + settings.eventsByTagGapTimeout,
-              optionalDeadline = Deadline.now + settings.newPersistenceIdScanTimeout)
+              optionalDeadline = Deadline.now + settings.newPersistenceIdScanTimeout
+            )
           }
         }
       }
 
       // ---- helpers ----
 
-      private def forgetOldPersistenceIds(): Unit =
-        settings.cleanUpPersistenceIds.foreach { interval =>
-          known = known.filter { case (_, k) => now() - k.updated <= interval.toMillis }
-        }
-
+      /** Asks the journals of all nodes to tell when they have written events of the tag. Only works in a cluster. */
       private def subscribeToNotifications(): Unit =
-        // Only works in a cluster
         Try {
-          val stageActor = getStageActor {
-            case (_, `tag`) =>
-              // No point scheduling for EC if the poll will come in beforehand
-              // No point in polling more often than every 10 ms
-              if (settings.eventualConsistency < querySettings.refreshInterval)
-                scheduleOnce(TagNotification(now() / 10), settings.eventualConsistency.max(1.milli))
+          val self = getStageActor {
+            // No point in polling because of an event that the next regular poll finds, or more often than every 10 ms
+            case (_, `tag`) if settings.eventualConsistency < querySettings.refreshInterval =>
+              scheduleOnce(TagNotification(now() / 10), settings.eventualConsistency.max(1.milli))
             case _ =>
           }
-          DistributedPubSub(materializer.system).mediator.tell(
-            DistributedPubSubMediator.Subscribe(TagWriters.pubsubTopic(tag), stageActor.ref),
-            stageActor.ref)
+          DistributedPubSub(materializer.system).mediator
+            .tell(DistributedPubSubMediator.Subscribe(TagWriters.pubsubTopic(tag), self.ref), self.ref)
         }
 
       private def now(): Long = System.currentTimeMillis()

@@ -11,23 +11,23 @@
 
 package com.naturaltransformation.pekko.scylladb.cleanup
 
-import java.lang.{ Integer => JInt, Long => JLong }
+import java.lang.{Integer => JInt, Long => JLong}
 
-import scala.concurrent.{ ExecutionContext, Future }
-import scala.util.{ Failure, Success }
+import scala.concurrent.{ExecutionContext, Future}
+import scala.util.{Failure, Success}
 
 import com.datastax.oss.driver.api.core.cql.Row
 
-import com.naturaltransformation.pekko.scylladb.journal.{ EventDeletion, SequenceNrs }
-import com.naturaltransformation.pekko.scylladb.reconciler.{ Reconciliation, ReconciliationSettings }
-import com.naturaltransformation.pekko.scylladb.snapshot.{ SnapshotStatements, SnapshotTable }
-import com.naturaltransformation.pekko.scylladb.{ FutureDone, PluginContext }
+import com.naturaltransformation.pekko.scylladb.journal.{EventDeletion, SequenceNrs}
+import com.naturaltransformation.pekko.scylladb.reconciler.{Reconciliation, ReconciliationSettings}
+import com.naturaltransformation.pekko.scylladb.snapshot.{SnapshotStatements, SnapshotTable}
+import com.naturaltransformation.pekko.scylladb.{FutureDone, PluginContext}
 
 import org.apache.pekko.Done
-import org.apache.pekko.actor.{ ActorSystem, ClassicActorSystemProvider }
+import org.apache.pekko.actor.{ActorSystem, ClassicActorSystemProvider}
 import org.apache.pekko.event.Logging
 import org.apache.pekko.pattern.timeout
-import org.apache.pekko.persistence.{ SnapshotMetadata, SnapshotSelectionCriteria }
+import org.apache.pekko.persistence.{SnapshotMetadata, SnapshotSelectionCriteria}
 import org.apache.pekko.stream.Materializer
 import org.apache.pekko.stream.scaladsl.Sink
 
@@ -52,17 +52,18 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
   def this(systemProvider: ClassicActorSystemProvider) =
     this(
       systemProvider,
-      new CleanupSettings(systemProvider.classicSystem.settings.config.getConfig("pekko.persistence.scylladb.cleanup")))
+      new CleanupSettings(systemProvider.classicSystem.settings.config.getConfig("pekko.persistence.scylladb.cleanup"))
+    )
 
   import settings._
 
-  private val system: ActorSystem = systemProvider.classicSystem
-  private implicit val ec: ExecutionContext = system.dispatcher
+  private val system: ActorSystem                 = systemProvider.classicSystem
+  private implicit val ec: ExecutionContext       = system.dispatcher
   private implicit val materializer: Materializer = Materializer.matFromSystem(system)
-  private val log = Logging(system, classOf[Cleanup])
+  private val log                                 = Logging(system, classOf[Cleanup])
 
-  private val plugin = new PluginContext(system, pluginLocation)
-  private val journalSettings = plugin.settings.journalSettings
+  private val plugin           = new PluginContext(system, pluginLocation)
+  private val journalSettings  = plugin.settings.journalSettings
   private val snapshotSettings = plugin.settings.snapshotSettings
 
   private val events = new EventDeletion(
@@ -70,12 +71,14 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
     plugin.statements,
     journalSettings,
     new SequenceNrs(plugin.session, plugin.statements, journalSettings, journalSettings.readProfile),
-    log)
-  private val snapshots = new SnapshotTable(system, plugin.session, snapshotSettings)
+    log
+  )
+  private val snapshots          = new SnapshotTable(system, plugin.session, snapshotSettings)
   private val snapshotStatements = new SnapshotStatements(snapshotSettings)
-  private lazy val tags = new Reconciliation(
+  private lazy val tags          = new Reconciliation(
     system,
-    new ReconciliationSettings(system.settings.config.getConfig(s"$pluginLocation.reconciler")))
+    new ReconciliationSettings(system.settings.config.getConfig(s"$pluginLocation.reconciler"))
+  )
 
   if (dryRun)
     log.info("Cleanup running in dry run mode. No operations will be executed against the database, only logged")
@@ -97,9 +100,10 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
    * @return the snapshot meta of the oldest remaining snapshot. None if there are no snapshots
    */
   def deleteBeforeSnapshot(
-      persistenceId: String,
-      snapshotsToKeep: Int,
-      keepAfterUnixTimestamp: Long): Future[Option[SnapshotMetadata]] = {
+    persistenceId: String,
+    snapshotsToKeep: Int,
+    keepAfterUnixTimestamp: Long
+  ): Future[Option[SnapshotMetadata]] = {
     require(snapshotsToKeep >= 1, "must keep at least one snapshot")
     require(keepAfterUnixTimestamp >= 0, "keepAfter must be greater than 0")
     plugin.session.prepare(snapshotStatements.selectAllMetadata).flatMap { ps =>
@@ -124,9 +128,10 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
   def deleteBeforeSnapshot(persistenceId: String, maxSnapshotsToKeep: Int): Future[Option[SnapshotMetadata]] = {
     require(maxSnapshotsToKeep >= 1, "Must keep at least one snapshot")
     for {
-      ps <- plugin.session.prepare(snapshotStatements.selectLatestMetadata)
+      ps   <- plugin.session.prepare(snapshotStatements.selectLatestMetadata)
       rows <- plugin.session.selectAll(
-        ps.bind(persistenceId, maxSnapshotsToKeep: JInt).setExecutionProfileName(snapshotSettings.readProfile))
+                ps.bind(persistenceId, maxSnapshotsToKeep: JInt).setExecutionProfileName(snapshotSettings.readProfile)
+              )
       oldest <- deleteBefore(persistenceId, rows.lastOption)
     } yield oldest
   }
@@ -142,7 +147,8 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
         run(s"delete snapshots of [$persistenceId] before sequence number [${metadata.sequenceNr}]") {
           plugin.session.prepare(snapshotStatements.deleteSnapshotsBefore).flatMap { ps =>
             plugin.session.executeWrite(
-              ps.bind(persistenceId, metadata.sequenceNr: JLong).setExecutionProfileName(snapshotSettings.writeProfile))
+              ps.bind(persistenceId, metadata.sequenceNr: JLong).setExecutionProfileName(snapshotSettings.writeProfile)
+            )
           }
         }.map(_ => Some(metadata))
     }
@@ -264,12 +270,11 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
   private def foreach(persistenceIds: Seq[String], name: String)(operation: String => Future[Done]): Future[Done] = {
     val size = persistenceIds.size
     log.info("Cleanup started {} of [{}] persistenceId.", name, size)
-    val result = persistenceIds.zipWithIndex.foldLeft(FutureDone) {
-      case (previous, (pid, index)) =>
-        previous.flatMap { _ =>
-          if (index > 0 && index % logProgressEvery == 0) log.info("Cleanup {} [{}] of [{}].", name, index, size)
-          operation(pid)
-        }
+    val result = persistenceIds.zipWithIndex.foldLeft(FutureDone) { case (previous, (pid, index)) =>
+      previous.flatMap { _ =>
+        if (index > 0 && index % logProgressEvery == 0) log.info("Cleanup {} [{}] of [{}].", name, index, size)
+        operation(pid)
+      }
     }
     result.onComplete {
       case Success(_) => log.info("Cleanup completed {} of [{}] persistenceId.", name, size)

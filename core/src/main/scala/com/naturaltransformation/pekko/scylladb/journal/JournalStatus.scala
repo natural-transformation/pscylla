@@ -18,7 +18,7 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import java.util.concurrent.ConcurrentHashMap
 
-import org.apache.pekko.actor.{ ExtendedActorSystem, Extension, ExtensionId }
+import org.apache.pekko.actor.{ExtendedActorSystem, Extension, ExtensionId}
 
 /**
  * INTERNAL API: remembers which journals have stopped because of an unexpected error. They don't start again, so the

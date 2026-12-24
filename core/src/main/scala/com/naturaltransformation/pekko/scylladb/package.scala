@@ -12,22 +12,22 @@
 package com.naturaltransformation.pekko
 
 import java.time.format.DateTimeFormatter
-import java.time.{ Instant, ZoneOffset }
+import java.time.{Instant, ZoneOffset}
 import java.util.UUID
 
 import scala.concurrent.Future
 import scala.jdk.CollectionConverters._
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
-import com.typesafe.config.{ Config, ConfigValueType }
+import com.typesafe.config.{Config, ConfigValueType}
 
 import org.apache.pekko.Done
 
 package object scylladb {
 
-  private[scylladb] type Tag = String
+  private[scylladb] type Tag           = String
   private[scylladb] type PersistenceId = String
-  private[scylladb] type SequenceNr = Long
+  private[scylladb] type SequenceNr    = Long
 
   /** Numbers the events of one persistence id within one tag. It starts at 1 and has no gaps. */
   private[scylladb] type TagPidSequenceNr = Long

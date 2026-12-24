@@ -14,25 +14,26 @@ package com.naturaltransformation.pekko.scylladb.query
 import java.util.UUID
 
 import scala.concurrent.duration._
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
 import com.naturaltransformation.pekko.scylladb.journal.TimeBucket
-import com.naturaltransformation.pekko.scylladb.{ PersistenceId, PluginSettings, Tag }
+import com.naturaltransformation.pekko.scylladb.{PersistenceId, PluginSettings, Tag}
 
 import org.apache.pekko.NotUsed
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.pattern.after
-import org.apache.pekko.persistence.query.{ NoOffset, Offset, TimeBasedUUID }
+import org.apache.pekko.persistence.query.{NoOffset, Offset, TimeBasedUUID}
 import org.apache.pekko.stream.ActorAttributes
 import org.apache.pekko.stream.scaladsl.Source
 
 /** INTERNAL API: reads the events of a tag. */
-private[scylladb] final class TagEvents(system: ActorSystem, tagViews: TagViews, settings: PluginSettings)(
-    implicit ec: ExecutionContext) {
+private[scylladb] final class TagEvents(system: ActorSystem, tagViews: TagViews, settings: PluginSettings)(implicit
+  ec: ExecutionContext
+) {
 
-  import settings.{ eventsByTagSettings, querySettings }
+  import settings.{eventsByTagSettings, querySettings}
 
   /** Before the first event. */
   val firstOffset: UUID = Uuids.startOf(eventsByTagSettings.firstTimeBucket.key)
@@ -47,14 +48,15 @@ private[scylladb] final class TagEvents(system: ActorSystem, tagViews: TagViews,
     query(tag, offset, endOffset = () => Some(Uuids.endOf(System.currentTimeMillis())), refreshInterval = None)
 
   private def query(
-      tag: Tag,
-      offset: Offset,
-      endOffset: () => Option[UUID],
-      refreshInterval: Option[FiniteDuration]): Source[TagViewRow, NotUsed] =
+    tag: Tag,
+    offset: Offset,
+    endOffset: () => Option[UUID],
+    refreshInterval: Option[FiniteDuration]
+  ): Source[TagViewRow, NotUsed] =
     if (!eventsByTagSettings.eventsByTagEnabled)
       Source.failed(
-        new IllegalStateException(
-          "Events by tag queries are disabled with configuration events-by-tag.enabled=off"))
+        new IllegalStateException("Events by tag queries are disabled with configuration events-by-tag.enabled=off")
+      )
     else
       Source
         // Everything that depends on the current time must be evaluated when the stream starts.
@@ -62,14 +64,8 @@ private[scylladb] final class TagEvents(system: ActorSystem, tagViews: TagViews,
           val end = endOffset()
           startOf(tag, offset).map { start =>
             Source.fromGraph(
-              new EventsByTagStage(
-                tag,
-                start,
-                end,
-                refreshInterval,
-                tagViews,
-                eventsByTagSettings,
-                querySettings))
+              new EventsByTagStage(tag, start, end, refreshInterval, tagViews, eventsByTagSettings, querySettings)
+            )
           }
         }
         .withAttributes(ActorAttributes.dispatcher(querySettings.pluginDispatcher))
@@ -81,7 +77,8 @@ private[scylladb] final class TagEvents(system: ActorSystem, tagViews: TagViews,
       firstPositionsAfter(tag, uuid).map(EventsByTagStage.Start(uuid, usingOffset = true, _))
     case unsupported =>
       Future.failed(
-        new IllegalArgumentException("ScyllaDB does not support " + unsupported.getClass.getName + " offsets"))
+        new IllegalArgumentException("ScyllaDB does not support " + unsupported.getClass.getName + " offsets")
+      )
   }
 
   /**
@@ -89,14 +86,13 @@ private[scylladb] final class TagEvents(system: ActorSystem, tagViews: TagViews,
    * the query notices when that event comes later than others.
    */
   private def firstPositionsAfter(tag: Tag, offset: UUID): Future[Map[PersistenceId, TagPosition]] = {
-    val now = System.currentTimeMillis()
+    val now    = System.currentTimeMillis()
     val period = eventsByTagSettings.offsetScanning
     if (period > Duration.Zero && TimeBucket(now, eventsByTagSettings.bucketSize).within(offset))
       after(period, system.scheduler)(tagViews.firstPositions(tag, offset, Uuids.endOf(now + period.toMillis))).map {
-        _.map {
-          case (pid, first) =>
-            // There is no event with this offset. It is only used to know where to search when events are missing.
-            pid -> TagPosition(first.tagPidSequenceNr - 1, Uuids.startOf(Uuids.unixTimestamp(first.offset) - 1))
+        _.map { case (pid, first) =>
+          // There is no event with this offset. It is only used to know where to search when events are missing.
+          pid -> TagPosition(first.tagPidSequenceNr - 1, Uuids.startOf(Uuids.unixTimestamp(first.offset) - 1))
         }
       }
     else Future.successful(Map.empty)

@@ -20,17 +20,17 @@ import com.naturaltransformation.pekko.scylladb.PluginSettings
  * tables can be used.
  */
 private[scylladb] final class JournalSchema(settings: PluginSettings) {
-  private val journal = settings.journalSettings
+  private val journal     = settings.journalSettings
   private val eventsByTag = settings.eventsByTagSettings
 
   private def qualified(table: String): String = s"${journal.keyspace.name}.$table"
 
-  val messages: String = qualified(journal.table)
-  val metadata: String = qualified(journal.metadataTable)
+  val messages: String          = qualified(journal.table)
+  val metadata: String          = qualified(journal.metadataTable)
   val allPersistenceIds: String = qualified(journal.allPersistenceIdsTable)
-  val tagViews: String = qualified(eventsByTag.table)
-  val tagWriteProgress: String = qualified("tag_write_progress")
-  val tagScanning: String = qualified("tag_scanning")
+  val tagViews: String          = qualified(eventsByTag.table)
+  val tagWriteProgress: String  = qualified("tag_write_progress")
+  val tagScanning: String       = qualified("tag_scanning")
 
   def createKeyspace: String = journal.keyspace.createStatement
 
@@ -108,8 +108,8 @@ private[scylladb] final class JournalSchema(settings: PluginSettings) {
   /** The tables of the features that are switched on. */
   def createEnabledTables: List[String] =
     List(createMessages, createMetadata) :::
-    (if (journal.supportAllPersistenceIds) List(createAllPersistenceIds) else Nil) :::
-    (if (eventsByTag.eventsByTagEnabled) createTagTables else Nil)
+      (if (journal.supportAllPersistenceIds) List(createAllPersistenceIds) else Nil) :::
+      (if (eventsByTag.eventsByTagEnabled) createTagTables else Nil)
 
   private def createTagTables: List[String] = List(createTagViews, createTagWriteProgress, createTagScanning)
 }

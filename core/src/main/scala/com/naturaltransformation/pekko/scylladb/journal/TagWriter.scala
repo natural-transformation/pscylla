@@ -15,14 +15,14 @@ import java.util.UUID
 
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration._
-import scala.util.control.{ NoStackTrace, NonFatal }
-import scala.util.{ Failure, Success, Try }
+import scala.util.control.{NonFatal, NoStackTrace}
+import scala.util.{Failure, Success, Try}
 
-import com.naturaltransformation.pekko.scylladb.{ formatOffset, PersistenceId, SequenceNr, Tag, TagPidSequenceNr }
+import com.naturaltransformation.pekko.scylladb.{formatOffset, PersistenceId, SequenceNr, Tag, TagPidSequenceNr}
 
 import org.apache.pekko.Done
 import org.apache.pekko.actor._
-import org.apache.pekko.cluster.pubsub.{ DistributedPubSub, DistributedPubSubMediator }
+import org.apache.pekko.cluster.pubsub.{DistributedPubSub, DistributedPubSubMediator}
 import org.apache.pekko.event.LoggingAdapter
 import org.apache.pekko.pattern.pipe
 
@@ -52,7 +52,8 @@ private[scylladb] object TagWriter {
   final class TagWriterBufferFullException(val tag: Tag, val bufferSize: Int, val maxBufferSize: Int)
       extends RuntimeException(
         s"Tag write for tag [$tag] rejected, buffer is full [$bufferSize >= $maxBufferSize]. " +
-        "ScyllaDB is not keeping up with tagged writes.")
+          "ScyllaDB is not keeping up with tagged writes."
+      )
       with NoStackTrace
 
   /** Write events of one persistence id. Answered with `Done` when they have been written. */
@@ -83,10 +84,11 @@ private[scylladb] object TagWriter {
 
   /** What a batch contains of one persistence id. */
   private[journal] final case class PidProgress(
-      seqNrFrom: SequenceNr,
-      seqNrTo: SequenceNr,
-      tagPidSequenceNr: TagPidSequenceNr,
-      offset: UUID)
+    seqNrFrom: SequenceNr,
+    seqNrTo: SequenceNr,
+    tagPidSequenceNr: TagPidSequenceNr,
+    offset: UUID
+  )
 
   private case object InternalFlush
   private case object FlushKey
@@ -101,7 +103,8 @@ private[scylladb] object TagWriter {
           case Some(previous) if event.sequenceNr <= previous.seqNrTo =>
             throw new IllegalStateException(
               s"Expected events to be ordered by seqNr. ${event.persistenceId} " +
-              s"Events: ${batch.map(w => (w.persistenceId, w.events.head._1.sequenceNr, w.timeUuid))}")
+                s"Events: ${batch.map(w => (w.persistenceId, w.events.head._1.sequenceNr, w.timeUuid))}"
+            )
           case Some(previous) => previous.seqNrFrom
           case None           => event.sequenceNr
         }
@@ -110,15 +113,14 @@ private[scylladb] object TagWriter {
 
   /** Numbers the events within the tag. It continues where the last event of the persistence id ended. */
   private def assignTagPidSequenceNrs(
-      events: Seq[Serialized],
-      current: Map[PersistenceId, TagPidSequenceNr])
-      : (Map[PersistenceId, TagPidSequenceNr], Seq[(Serialized, TagPidSequenceNr)]) =
-    events.foldLeft((current, Vector.empty[(Serialized, TagPidSequenceNr)])) {
-      case ((sequenceNrs, numbered), event) =>
-        // Defaults to 1 as if recovery for a persistent Actor based its recovery
-        // on anything other than no progress then it sends a msg to the tag writer.
-        val next = sequenceNrs.getOrElse(event.persistenceId, 0L) + 1
-        (sequenceNrs.updated(event.persistenceId, next), numbered :+ (event -> next))
+    events: Seq[Serialized],
+    current: Map[PersistenceId, TagPidSequenceNr]
+  ): (Map[PersistenceId, TagPidSequenceNr], Seq[(Serialized, TagPidSequenceNr)]) =
+    events.foldLeft((current, Vector.empty[(Serialized, TagPidSequenceNr)])) { case ((sequenceNrs, numbered), event) =>
+      // Defaults to 1 as if recovery for a persistent Actor based its recovery
+      // on anything other than no progress then it sends a msg to the tag writer.
+      val next = sequenceNrs.getOrElse(event.persistenceId, 0L) + 1
+      (sequenceNrs.updated(event.persistenceId, next), numbered :+ (event -> next))
     }
 }
 
@@ -144,8 +146,8 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
   }
 
   private val minDurationBetweenWarnings = 5.seconds
-  private var nextBufferWarning = Deadline.now
-  private var nextBufferFullError = Deadline.now
+  private var nextBufferWarning          = Deadline.now
+  private var nextBufferFullError        = Deadline.now
 
   override def preStart(): Unit = {
     log.debug("Running TagWriter for [{}] with settings {}", tag, settings)
@@ -185,7 +187,9 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
       become(
         idle(
           buffer.remove(progress.persistenceId),
-          tagPidSequenceNrs.updated(progress.persistenceId, progress.tagPidSequenceNr)))
+          tagPidSequenceNrs.updated(progress.persistenceId, progress.tagPidSequenceNr)
+        )
+      )
       sender() ! ResetPersistenceIdComplete
 
     case ReceiveTimeout =>
@@ -198,9 +202,10 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
 
   /** @param awaitingFlush who to tell when the whole buffer has been written */
   private def writeInProgress(
-      buffer: Buffer,
-      tagPidSequenceNrs: Map[PersistenceId, TagPidSequenceNr],
-      awaitingFlush: List[ActorRef]): Receive = {
+    buffer: Buffer,
+    tagPidSequenceNrs: Map[PersistenceId, TagPidSequenceNr],
+    awaitingFlush: List[ActorRef]
+  ): Receive = {
     case DropState(pid) =>
       log.debug("Dropping state for pid: [{}]", pid)
       become(writeInProgress(buffer.removeDuringWrite(pid), tagPidSequenceNrs - pid, awaitingFlush))
@@ -241,8 +246,9 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
     case TagWriteFailed(reason) =>
       log.warning(
         "Writing tags has failed. This means that any eventsByTag query will be out of date. " +
-        "The write will be retried. Reason {}",
-        reason)
+          "The write will be retried. Reason {}",
+        reason
+      )
       timers.startSingleTimer(FlushKey, InternalFlush, settings.flushInterval)
       parent ! TagWriters.TagWriteFailed(reason)
       awaitingFlush.foreach(_ ! Status.Failure(reason))
@@ -254,7 +260,9 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
         writeInProgress(
           buffer.removeDuringWrite(progress.persistenceId),
           tagPidSequenceNrs.updated(progress.persistenceId, progress.tagPidSequenceNr),
-          awaitingFlush))
+          awaitingFlush
+        )
+      )
       sender() ! ResetPersistenceIdComplete
 
     case ReceiveTimeout =>
@@ -266,9 +274,10 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
   }
 
   private def write(
-      buffer: Buffer,
-      tagPidSequenceNrs: Map[PersistenceId, TagPidSequenceNr],
-      awaitingFlush: List[ActorRef] = Nil): Unit = {
+    buffer: Buffer,
+    tagPidSequenceNrs: Map[PersistenceId, TagPidSequenceNr],
+    awaitingFlush: List[ActorRef] = Nil
+  ): Unit = {
     val summary = summarize(buffer.nextBatch)
     log.debug("Starting tag write of {} events. Summary: {}", buffer.nextBatch.size, summary)
     storage
@@ -292,18 +301,20 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
   // until a restart has happened. This is best effort and expect recovery to replay any
   // events that aren't in the tag progress table
   private def saveProgress(summary: Map[PersistenceId, PidProgress]): Unit =
-    summary.foreach {
-      case (pid, progress) =>
-        storage.writeProgress(tag, TagProgress(pid, progress.seqNrTo, progress.tagPidSequenceNr), progress.offset).onComplete {
+    summary.foreach { case (pid, progress) =>
+      storage
+        .writeProgress(tag, TagProgress(pid, progress.seqNrTo, progress.tagPidSequenceNr), progress.offset)
+        .onComplete {
           case Success(_) =>
           case Failure(e) =>
             log.warning(
               "Tag progress write has failed for pid: {} progress: {} offset: {}. " +
-              "If this is the only ScyllaDB error things will continue to work but if this keeps happening it will " +
-              s"mean slower recovery as tag_views will need to be repaired. Reason: $e",
+                "If this is the only ScyllaDB error things will continue to work but if this keeps happening it will " +
+                s"mean slower recovery as tag_views will need to be repaired. Reason: $e",
               pid,
               progress,
-              formatOffset(progress.offset))
+              formatOffset(progress.offset)
+            )
             parent ! TagWriters.TagWriteFailed(e)
         }
     }
@@ -322,10 +333,11 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
       nextBufferFullError = Deadline.now + minDurationBetweenWarnings
       log.error(
         "Buffer for tagged events is full ({} >= {}) for tag [{}], rejecting writes. Is ScyllaDB responsive? " +
-        "Are writes failing? Rejected events will be written by tag scanning when the persistent actor recovers.",
+          "Are writes failing? Rejected events will be written by tag scanning when the persistent actor recovers.",
         buffer.size,
         settings.maxBufferSize,
-        tag)
+        tag
+      )
     }
     replyTo ! Status.Failure(new TagWriterBufferFullException(tag, buffer.size, settings.maxBufferSize))
   }
@@ -335,9 +347,10 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
       nextBufferWarning = Deadline.now + minDurationBetweenWarnings
       log.warning(
         "Buffer for tagged events is getting too large ({}), is ScyllaDB responsive? Are writes failing? " +
-        "If events are buffered for longer than the eventual-consistency-delay they won't be picked up by live queries. " +
-        "The oldest event in the buffer is offset: {}",
+          "If events are buffered for longer than the eventual-consistency-delay they won't be picked up by live queries. " +
+          "The oldest event in the buffer is offset: {}",
         buffer.size,
-        (buffer.nextBatch ++ buffer.pending).headOption.map(write => formatOffset(write.timeUuid)))
+        (buffer.nextBatch ++ buffer.pending).headOption.map(write => formatOffset(write.timeUuid))
+      )
     }
 }

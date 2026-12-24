@@ -14,7 +14,7 @@ package com.naturaltransformation.pekko.scylladb.util
 import java.util.concurrent.atomic.AtomicReference
 
 import scala.annotation.tailrec
-import scala.concurrent.{ ExecutionContext, Future, Promise }
+import scala.concurrent.{ExecutionContext, Future, Promise}
 import scala.util.control.NonFatal
 
 /**
@@ -37,7 +37,7 @@ private[scylladb] final class RetryableFutureEval[T](evaluate: () => Future[T]) 
       case Some(running) => running
       case None          =>
         // Reserve the shared future before evaluating, so that concurrent callers find it.
-        val promise = Promise[T]()
+        val promise  = Promise[T]()
         val reserved = Some(promise.future)
         if (attempt.compareAndSet(None, reserved)) {
           evaluateSafely().onComplete { outcome =>

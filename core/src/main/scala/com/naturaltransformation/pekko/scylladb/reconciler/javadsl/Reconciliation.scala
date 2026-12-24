@@ -12,7 +12,7 @@
 package com.naturaltransformation.pekko.scylladb.reconciler.javadsl
 
 import java.util.concurrent.CompletionStage
-import java.util.{ Set => JSet }
+import java.util.{Set => JSet}
 
 import scala.concurrent.ExecutionContext
 import scala.jdk.CollectionConverters._
@@ -25,7 +25,7 @@ import com.naturaltransformation.pekko.scylladb.reconciler.{
 
 import org.apache.pekko.actor.ClassicActorSystemProvider
 import org.apache.pekko.stream.javadsl.Source
-import org.apache.pekko.{ Done, NotUsed }
+import org.apache.pekko.{Done, NotUsed}
 
 /**
  * Java API: For reconciling with tag_views table with the messages table. Can be used to fix data issues causes

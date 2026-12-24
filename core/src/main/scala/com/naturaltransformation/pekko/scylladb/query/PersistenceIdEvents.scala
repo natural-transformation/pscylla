@@ -12,12 +12,12 @@
 package com.naturaltransformation.pekko.scylladb.query
 
 import scala.concurrent.duration.FiniteDuration
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 
 import com.datastax.oss.driver.api.core.cql.Row
 
 import com.naturaltransformation.pekko.scylladb.PluginSettings
-import com.naturaltransformation.pekko.scylladb.journal.{ JournalStatements, SequenceNrs }
+import com.naturaltransformation.pekko.scylladb.journal.{JournalStatements, SequenceNrs}
 import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
 
 import org.apache.pekko.NotUsed
@@ -31,37 +31,37 @@ import org.apache.pekko.stream.scaladsl.Source
  * @param readProfile driver profile of the reads. Recovery needs a consistent read, but queries may choose otherwise.
  */
 private[scylladb] final class PersistenceIdEvents(
-    session: ScyllaSession,
-    statements: JournalStatements,
-    settings: PluginSettings,
-    readProfile: String)(implicit ec: ExecutionContext) {
+  session: ScyllaSession,
+  statements: JournalStatements,
+  settings: PluginSettings,
+  readProfile: String
+)(implicit ec: ExecutionContext) {
 
-  import settings.{ journalSettings, querySettings }
+  import settings.{journalSettings, querySettings}
 
   private val reader = new MessagesReader(
     session,
     statements,
     new SequenceNrs(session, statements, journalSettings, readProfile),
-    readProfile)
+    readProfile
+  )
 
   /** Prepares the statements, to be ready for the first query. */
   def initialize(): Unit = reader.initialize()
 
   /** The events that are stored now. */
   def current[T](persistenceId: String, from: Long, to: Long, max: Long = Long.MaxValue)(
-      extract: Row => Future[T]): Source[T, NotUsed] =
+    extract: Row => Future[T]
+  ): Source[T, NotUsed] =
     query(persistenceId, from, to, max, refreshInterval = None)(extract)
 
   /** The events that are stored now, and new events when they are written. */
   def live[T](persistenceId: String, from: Long, to: Long)(extract: Row => Future[T]): Source[T, NotUsed] =
     query(persistenceId, from, to, Long.MaxValue, Some(querySettings.refreshInterval))(extract)
 
-  private def query[T](
-      persistenceId: String,
-      from: Long,
-      to: Long,
-      max: Long,
-      refreshInterval: Option[FiniteDuration])(extract: Row => Future[T]): Source[T, NotUsed] =
+  private def query[T](persistenceId: String, from: Long, to: Long, max: Long, refreshInterval: Option[FiniteDuration])(
+    extract: Row => Future[T]
+  ): Source[T, NotUsed] =
     Source
       .fromGraph(
         new EventsByPersistenceIdStage(
@@ -72,7 +72,9 @@ private[scylladb] final class PersistenceIdEvents(
           refreshInterval,
           reader,
           journalSettings.targetPartitionSize,
-          querySettings))
+          querySettings
+        )
+      )
       .mapAsync(querySettings.deserializationParallelism)(extract)
       .withAttributes(ActorAttributes.dispatcher(querySettings.pluginDispatcher))
 }

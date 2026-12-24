@@ -11,7 +11,7 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 
 /**
  * INTERNAL API: how the events of a persistence id are spread over partitions of the messages table.
@@ -37,15 +37,16 @@ private[scylladb] object Partitions {
    *
    * @param highestIn finds the highest sequence number in a partition that is above a floor, if there is one
    */
-  def highestSequenceNr(from: Long, partitionSize: Long)(highestIn: (Long, Long) => Future[Option[Long]])(
-      implicit ec: ExecutionContext): Future[Long] = {
+  def highestSequenceNr(from: Long, partitionSize: Long)(
+    highestIn: (Long, Long) => Future[Option[Long]]
+  )(implicit ec: ExecutionContext): Future[Long] = {
     val missesAfterHit = 2
 
     def scan(partition: Long, floor: Long, remainingMisses: Int): Future[Long] =
       highestIn(partition, floor).flatMap {
-        case Some(higher)                  => scan(partition + 1, higher, missesAfterHit)
+        case Some(higher)                 => scan(partition + 1, higher, missesAfterHit)
         case None if remainingMisses <= 1 => Future.successful(floor)
-        case None                          => scan(partition + 1, floor, remainingMisses - 1)
+        case None                         => scan(partition + 1, floor, remainingMisses - 1)
       }
 
     if (from == 0) scan(partition = 0, floor = 0, remainingMisses = 2)

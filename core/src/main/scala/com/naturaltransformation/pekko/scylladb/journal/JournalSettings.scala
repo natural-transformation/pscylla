@@ -13,7 +13,7 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import com.typesafe.config.Config
 
-import com.naturaltransformation.pekko.scylladb.schema.{ Cql, KeyspaceSettings, TableOptions }
+import com.naturaltransformation.pekko.scylladb.schema.{Cql, KeyspaceSettings, TableOptions}
 
 import org.apache.pekko.actor.NoSerializationVerificationNeeded
 
@@ -23,15 +23,15 @@ private[scylladb] final class JournalSettings(config: Config) extends NoSerializ
   private val journalConfig = config.getConfig("journal")
 
   val writeProfile: String = config.getString("write-profile")
-  val readProfile: String = config.getString("read-profile")
+  val readProfile: String  = config.getString("read-profile")
 
   val keyspace: KeyspaceSettings = KeyspaceSettings(journalConfig)
-  val tablesAutoCreate: Boolean = journalConfig.getBoolean("tables-autocreate")
+  val tablesAutoCreate: Boolean  = journalConfig.getBoolean("tables-autocreate")
 
-  val table: String = tableName("table")
-  val metadataTable: String = tableName("metadata-table")
+  val table: String                  = tableName("table")
+  val metadataTable: String          = tableName("metadata-table")
   val allPersistenceIdsTable: String = tableName("all-persistence-ids-table")
-  val tableOptions: TableOptions = TableOptions(journalConfig, "table-compaction-strategy")
+  val tableOptions: TableOptions     = TableOptions(journalConfig, "table-compaction-strategy")
 
   val targetPartitionSize: Long = journalConfig.getLong("target-partition-size")
   require(targetPartitionSize > 0, s"target-partition-size must be greater than 0, but was $targetPartitionSize")

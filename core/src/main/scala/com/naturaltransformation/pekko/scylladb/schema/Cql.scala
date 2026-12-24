@@ -28,7 +28,8 @@ private[scylladb] object Cql {
     require(
       name.matches(Identifier),
       s"Invalid $kind name [$name]. It must start with a letter and may have up to 48 letters, digits and " +
-      "underscores. Put it in double quotes to make it case-sensitive.")
+        "underscores. Put it in double quotes to make it case-sensitive."
+    )
     name
   }
 

@@ -13,17 +13,17 @@ package com.naturaltransformation.pekko.scylladb.serialization
 
 import java.nio.ByteBuffer
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.util.control.NonFatal
-import scala.util.{ Failure, Success }
+import scala.util.{Failure, Success}
 
-import com.datastax.oss.driver.api.core.cql.{ BoundStatement, Row }
+import com.datastax.oss.driver.api.core.cql.{BoundStatement, Row}
 import com.datastax.oss.protocol.internal.util.Bytes
 
-import org.apache.pekko.actor.{ ActorSystem, ExtendedActorSystem }
+import org.apache.pekko.actor.{ActorSystem, ExtendedActorSystem}
 import org.apache.pekko.event.Logging
 import org.apache.pekko.persistence.SerializedEvent
-import org.apache.pekko.serialization.{ AsyncSerializer, Serialization, SerializationExtension, Serializers }
+import org.apache.pekko.serialization.{AsyncSerializer, Serialization, SerializationExtension, Serializers}
 
 /** INTERNAL API: an event, snapshot or metadata in the form that is stored. */
 private[scylladb] final case class SerializedPayload(bytes: ByteBuffer, serManifest: String, serId: Int) {
@@ -34,21 +34,20 @@ private[scylladb] final case class SerializedPayload(bytes: ByteBuffer, serManif
 /** INTERNAL API: serializes events, snapshots and their metadata with the serializers of the actor system. */
 private[scylladb] final class PayloadSerialization(system: ActorSystem) {
 
-  private val log = Logging(system, classOf[PayloadSerialization])
+  private val log           = Logging(system, classOf[PayloadSerialization])
   private val serialization = SerializationExtension(system)
 
   def serialize(payload: Any)(implicit ec: ExecutionContext): Future[SerializedPayload] =
     payload match {
       case event: SerializedEvent =>
         // already serialized, store the wrapped event's serialization information as is
-        Future.successful(
-          SerializedPayload(ByteBuffer.wrap(event.bytes), event.serializerManifest, event.serializerId))
+        Future.successful(SerializedPayload(ByteBuffer.wrap(event.bytes), event.serializerManifest, event.serializerId))
       case _ =>
         try {
-          val value = payload.asInstanceOf[AnyRef]
+          val value      = payload.asInstanceOf[AnyRef]
           val serializer = serialization.findSerializerFor(value)
-          val manifest = Serializers.manifestFor(serializer, value)
-          val bytes = serializer match {
+          val manifest   = Serializers.manifestFor(serializer, value)
+          val bytes      = serializer match {
             case async: AsyncSerializer => withTransportInformation(async.toBinaryAsync(value))
             // Serialization.serialize adds transport info
             case _ => Future(serialization.serialize(value).get)
@@ -78,12 +77,13 @@ private[scylladb] final class PayloadSerialization(system: ActorSystem) {
 
   def serializeMetadata(metadata: Option[Any]): Option[SerializedPayload] =
     metadata.map { value =>
-      val ref = value.asInstanceOf[AnyRef]
+      val ref        = value.asInstanceOf[AnyRef]
       val serializer = serialization.findSerializerFor(ref)
       SerializedPayload(
         ByteBuffer.wrap(serialization.serialize(ref).get),
         Serializers.manifestFor(serializer, ref),
-        serializer.identifier)
+        serializer.identifier
+      )
     }
 
   /** The metadata of an event or snapshot, if it has any. Metadata that can't be deserialized is ignored. */
@@ -97,7 +97,8 @@ private[scylladb] final class PayloadSerialization(system: ActorSystem) {
             row.getString("persistence_id"),
             row.getLong("sequence_nr"),
             metadata,
-            e)
+            e
+          )
           None
       }
     }
@@ -117,6 +118,6 @@ private[scylladb] object PayloadSerialization {
 
   /** The serialized metadata, if the event or snapshot has any. */
   def metadataOf(row: Row): Option[SerializedPayload] =
-    Option(row.getByteBuffer("meta")).map(
-      SerializedPayload(_, row.getString("meta_ser_manifest"), row.getInt("meta_ser_id")))
+    Option(row.getByteBuffer("meta"))
+      .map(SerializedPayload(_, row.getString("meta_ser_manifest"), row.getInt("meta_ser_id")))
 }

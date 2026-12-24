@@ -12,7 +12,7 @@
 package com.naturaltransformation.pekko.scylladb
 
 import java.time.format.DateTimeFormatter
-import java.time.{ LocalDateTime, ZoneOffset }
+import java.time.{LocalDateTime, ZoneOffset}
 import java.util.Locale
 
 import scala.concurrent.duration._
@@ -20,8 +20,8 @@ import scala.concurrent.duration._
 import com.typesafe.config.Config
 
 import com.naturaltransformation.pekko.scylladb.EventsByTagSettings._
-import com.naturaltransformation.pekko.scylladb.journal.{ TagWriterSettings, TimeBucket }
-import com.naturaltransformation.pekko.scylladb.schema.{ Cql, TableOptions }
+import com.naturaltransformation.pekko.scylladb.journal.{TagWriterSettings, TimeBucket}
+import com.naturaltransformation.pekko.scylladb.schema.{Cql, TableOptions}
 
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.event.Logging
@@ -30,19 +30,20 @@ import org.apache.pekko.event.Logging
 private[scylladb] object EventsByTagSettings {
 
   final case class RetrySettings(
-      attempts: Int,
-      minBackoff: FiniteDuration,
-      maxBackoff: FiniteDuration,
-      randomFactor: Double)
+    attempts: Int,
+    minBackoff: FiniteDuration,
+    maxBackoff: FiniteDuration,
+    randomFactor: Double
+  )
 
-  private val FirstBucketFormat = "yyyyMMdd'T'HH:mm"
+  private val FirstBucketFormat    = "yyyyMMdd'T'HH:mm"
   private val firstBucketFormatter = DateTimeFormatter.ofPattern(FirstBucketFormat).withZone(ZoneOffset.UTC)
 }
 
 /** INTERNAL API */
 private[scylladb] final class EventsByTagSettings(system: ActorSystem, config: Config) {
   private val tagConfig = config.getConfig("events-by-tag")
-  private val log = Logging(system, classOf[EventsByTagSettings])
+  private val log       = Logging(system, classOf[EventsByTagSettings])
 
   val eventsByTagEnabled: Boolean = tagConfig.getBoolean("enabled")
 
@@ -50,7 +51,7 @@ private[scylladb] final class EventsByTagSettings(system: ActorSystem, config: C
   if (bucketSize == Second)
     log.warning("Do not use Second bucket size in production. It is meant for testing purposes only.")
 
-  val table: String = Cql.validIdentifier("table", tagConfig.getString("table"))
+  val table: String              = Cql.validIdentifier("table", tagConfig.getString("table"))
   val tableOptions: TableOptions = TableOptions(tagConfig, "compaction-strategy")
 
   /** Not finite when it is switched off. */
@@ -73,19 +74,18 @@ private[scylladb] final class EventsByTagSettings(system: ActorSystem, config: C
     duration("flush-interval"),
     duration("scanning-flush-interval"),
     duration("stop-tag-writer-when-idle"),
-    pubsubNotification)
+    pubsubNotification
+  )
 
   val firstTimeBucket: TimeBucket = {
     val padded = (bucketSize, tagConfig.getString("first-time-bucket")) match {
-      case (_, minute) if minute.length == 14  => minute
-      case (Hour, hour) if hour.length == 11   => s"$hour:00"
-      case (Day, day) if day.length == 8       => s"${day}T00:00"
-      case _                                   =>
+      case (_, minute) if minute.length == 14 => minute
+      case (Hour, hour) if hour.length == 11  => s"$hour:00"
+      case (Day, day) if day.length == 8      => s"${day}T00:00"
+      case _                                  =>
         throw new IllegalArgumentException("Invalid first-time-bucket format. Use: " + FirstBucketFormat)
     }
-    TimeBucket(
-      LocalDateTime.parse(padded, firstBucketFormatter).toInstant(ZoneOffset.UTC).toEpochMilli,
-      bucketSize)
+    TimeBucket(LocalDateTime.parse(padded, firstBucketFormatter).toInstant(ZoneOffset.UTC).toEpochMilli, bucketSize)
   }
 
   val eventsByTagGapTimeout: FiniteDuration = duration("gap-timeout")
@@ -105,20 +105,23 @@ private[scylladb] final class EventsByTagSettings(system: ActorSystem, config: C
   if (cleanUpPersistenceIds.exists(_.toMillis < bucketSize.durationMillis * 2))
     log.warning(
       "cleanup-old-persistence-ids has been set to less than 2 x the bucket size. If a tagged event for a persistence id " +
-      "is not received for the cleanup period but then received before 2 x the bucket size then old events could re-delivered.")
+        "is not received for the cleanup period but then received before 2 x the bucket size then old events could re-delivered."
+    )
 
   val backtrack: BackTrackSettings = BackTrackSettings(
     cleanUpPersistenceIds,
     optionalDuration("back-track.interval"),
     period("back-track.period"),
     optionalDuration("back-track.long-interval"),
-    period("back-track.long-period"))
+    period("back-track.long-period")
+  )
 
   val retrySettings: RetrySettings = RetrySettings(
     tagConfig.getInt("retries.attempts"),
     duration("retries.min-backoff"),
     duration("retries.max-backoff"),
-    tagConfig.getDouble("retries.random-factor"))
+    tagConfig.getDouble("retries.random-factor")
+  )
 
   val maxMissingToSearch: Long = tagConfig.getLong("max-missing-to-search")
 

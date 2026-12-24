@@ -16,11 +16,11 @@
 
 package com.naturaltransformation.pekko.scylladb.session
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters._
 import scala.jdk.FutureConverters._
 
-import com.datastax.oss.driver.api.core.cql.{ AsyncResultSet, Row }
+import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, Row}
 
 import org.apache.pekko.NotUsed
 import org.apache.pekko.stream.scaladsl.Source

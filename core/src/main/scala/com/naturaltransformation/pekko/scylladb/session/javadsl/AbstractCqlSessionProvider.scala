@@ -11,9 +11,9 @@
 
 package com.naturaltransformation.pekko.scylladb.session.javadsl
 
-import java.util.concurrent.{ CompletionStage, Executor }
+import java.util.concurrent.{CompletionStage, Executor}
 
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.FutureConverters._
 
 import com.datastax.oss.driver.api.core.CqlSession

@@ -12,13 +12,13 @@
 package com.naturaltransformation.pekko.scylladb
 
 import scala.concurrent.duration.FiniteDuration
-import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.{ExecutionContext, Future}
 import scala.util.control.NonFatal
 
 import com.naturaltransformation.pekko.scylladb.EventsByTagSettings.RetrySettings
 
 import org.apache.pekko.actor.Scheduler
-import org.apache.pekko.pattern.{ after, RetrySupport }
+import org.apache.pekko.pattern.{after, RetrySupport}
 
 /** INTERNAL API */
 private[scylladb] object Retries {
@@ -29,9 +29,9 @@ private[scylladb] object Retries {
    * @param settings `attempts` is -1 for no limit
    * @param onFailure is told the number of the failed attempt, the reason, and how long it takes until the next one
    */
-  def retry[T](settings: RetrySettings, onFailure: (Int, Throwable, FiniteDuration) => Unit)(attempt: () => Future[T])(
-      implicit ec: ExecutionContext,
-      scheduler: Scheduler): Future[T] = {
+  def retry[T](settings: RetrySettings, onFailure: (Int, Throwable, FiniteDuration) => Unit)(
+    attempt: () => Future[T]
+  )(implicit ec: ExecutionContext, scheduler: Scheduler): Future[T] = {
     import settings._
     require(attempts == -1 || attempts > 0, s"Attempts must be -1 or greater than 0. Got $attempts")
 
@@ -40,11 +40,10 @@ private[scylladb] object Retries {
       val result = Future.delegate(attempt())
       if (number == attempts) result
       else
-        result.recoverWith {
-          case NonFatal(e) =>
-            val delay = RetrySupport.calculateDelay(number - 1, minBackoff, maxBackoff, randomFactor)
-            onFailure(number, e, delay)
-            after(delay, scheduler)(tryAttempt(number + 1))
+        result.recoverWith { case NonFatal(e) =>
+          val delay = RetrySupport.calculateDelay(number - 1, minBackoff, maxBackoff, randomFactor)
+          onFailure(number, e, delay)
+          after(delay, scheduler)(tryAttempt(number + 1))
         }
     }
     tryAttempt(1)
