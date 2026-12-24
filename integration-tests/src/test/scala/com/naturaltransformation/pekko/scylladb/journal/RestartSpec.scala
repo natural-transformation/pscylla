@@ -29,8 +29,7 @@ import org.apache.pekko.persistence.journal.Tagged
  * A persistent actor can start again while the journal still writes the events of its previous incarnation. Then it
  * has to see all of them. Otherwise it uses their sequence numbers again.
  */
-class RestartSpec
-    extends JournalSuite("""
+class RestartSpec extends JournalSuite("""
       # Every event is a write of its own, and they are written one after the other. So this takes some time.
       pekko.persistence.scylladb.journal.max-message-batch-size = 1
       pekko.persistence.scylladb.journal.target-partition-size = 50

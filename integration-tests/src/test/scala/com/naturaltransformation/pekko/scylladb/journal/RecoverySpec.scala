@@ -24,8 +24,7 @@ import org.apache.pekko.persistence.{Recovery, SnapshotSelectionCriteria}
  * Everything is small here: partitions, batches of writes, batches of a replay, and pages of a result. So the events
  * cross every boundary that there is.
  */
-class RecoverySpec
-    extends JournalSuite("""
+class RecoverySpec extends JournalSuite("""
       pekko.persistence.scylladb.journal {
         target-partition-size = 5
         max-message-batch-size = 3
@@ -132,8 +131,8 @@ class RecoverySpec
     "replay only the events after it, wherever it was taken" in {
       (1 to 11).foreach { at =>
         withClue(s"snapshot at $at: ") {
-          val pid    = newPid()
-          val first  = start(pid)
+          val pid   = newPid()
+          val first = start(pid)
           persist(first, events(1 to at): _*)
           takeSnapshot(first)
           stop(first)

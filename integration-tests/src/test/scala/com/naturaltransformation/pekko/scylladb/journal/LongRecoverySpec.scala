@@ -65,8 +65,7 @@ abstract class LongRecovery(overrides: String) extends JournalSuite(overrides) {
 class LongRecoverySpec extends LongRecovery("")
 
 /** With many partitions, small batches, and events that are deserialized in parallel. */
-class LongRecoverySmallPartitionsSpec
-    extends LongRecovery("""
+class LongRecoverySmallPartitionsSpec extends LongRecovery("""
       pekko.persistence.scylladb {
         journal.target-partition-size = 20
         journal.replay-batch-size = 50

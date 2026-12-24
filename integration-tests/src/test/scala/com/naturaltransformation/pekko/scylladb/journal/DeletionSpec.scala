@@ -45,8 +45,7 @@ abstract class Deletion(overrides: String) extends JournalSuite(overrides) {
     )
 }
 
-class DeletionSpec
-    extends Deletion("""
+class DeletionSpec extends Deletion("""
       pekko.persistence.scylladb.journal {
         target-partition-size = 3
         max-concurrent-deletes = 100
@@ -173,8 +172,7 @@ class DeletionSpec
   }
 }
 
-class ConcurrentDeletesSpec
-    extends Deletion("""
+class ConcurrentDeletesSpec extends Deletion("""
       pekko.persistence.scylladb.journal {
         max-concurrent-deletes = 2
         # A delete works on every partition. With many of them it takes long enough to send the next deletes.

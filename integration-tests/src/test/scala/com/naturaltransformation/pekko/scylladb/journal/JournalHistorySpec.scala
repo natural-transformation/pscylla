@@ -37,9 +37,9 @@ object JournalHistorySpec {
 
   /** Deletes all events but the last ones. */
   final case class DeleteAllBut(count: Int) extends Step
-  case object DeleteEverything         extends Step
-  case object TakeSnapshot             extends Step
-  case object Restart                  extends Step
+  case object DeleteEverything              extends Step
+  case object TakeSnapshot                  extends Step
+  case object Restart                       extends Step
 
   /**
    * What a persistent actor and its journal should look like. Events are named after their sequence numbers.
@@ -89,7 +89,8 @@ abstract class JournalHistory(partitionSize: Int)
     with ScalaCheckPropertyChecks {
   import JournalHistorySpec._
 
-  implicit override val generatorDrivenConfig: PropertyCheckConfiguration = PropertyCheckConfiguration(minSuccessful = 30)
+  implicit override val generatorDrivenConfig: PropertyCheckConfiguration =
+    PropertyCheckConfiguration(minSuccessful = 30)
 
   // Don't look for a shorter history after a failure. That takes long with a real database.
   private implicit val noShrink: Shrink[List[Step]] = Shrink.shrinkAny
