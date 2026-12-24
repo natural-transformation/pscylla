@@ -1,6 +1,6 @@
 # pekko-scylladb
 
-[Pekko Persistence](https://pekko.apache.org/docs/pekko/current/persistence.html) for
+[Apache Pekko Persistence](https://pekko.apache.org/docs/pekko/current/persistence.html) for
 [ScyllaDB](https://www.scylladb.com/): journal, snapshot store, queries, and tools to clean up and repair.
 
 It is based on [Apache Pekko Persistence Cassandra](https://github.com/apache/pekko-persistence-cassandra) 2.0, but it is
@@ -8,7 +8,9 @@ an independent project. It uses the shard-aware
 [ScyllaDB Java driver](https://github.com/scylladb/java-driver), works with tablets out of the box, and every change is
 tested against real ScyllaDB servers. [docs/differences.md](docs/differences.md) lists what is different.
 
-This project is not affiliated with the Apache Software Foundation or ScyllaDB, Inc.
+This project is not affiliated with, or endorsed by, the Apache Software Foundation or ScyllaDB, Inc. Apache, Apache Pekko,
+Pekko, Apache Cassandra and Cassandra are trademarks of the Apache Software Foundation. ScyllaDB is a registered trademark
+of ScyllaDB, Inc.
 
 |            | Version                                               |
 | ---------- | ----------------------------------------------------- |
@@ -181,6 +183,13 @@ SCYLLADB_CONTACT_POINT=localhost:9042 sbt --server integrationTests/testFull
 `SCYLLADB_IMAGE` selects another version, for example `scylladb/scylla:2026.1`. The tests with a cluster of three nodes need
 more memory, so they only run with `SCYLLADB_CLUSTER_TESTS=1`. Always use `testFull` for this. The task `test` skips the suites
 that have succeeded before, and it doesn't look at environment variables.
+
+These tests start several servers. When another ScyllaDB is running on the same machine, Linux may not have enough slots for
+asynchronous I/O for all of them. Then raise the limit first, on macOS with `colima ssh --profile scylladb --` in front of it:
+
+```bash
+sudo sysctl -w fs.aio-max-nr=1048576
+```
 
 On macOS the containers need a virtual machine. The development shell has colima for that:
 

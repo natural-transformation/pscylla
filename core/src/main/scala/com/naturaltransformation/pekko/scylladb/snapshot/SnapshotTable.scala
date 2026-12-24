@@ -160,8 +160,8 @@ private[scylladb] final class SnapshotTable(system: ActorSystem, session: Scylla
       Future.failed(
         new IllegalStateException(
           s"The snapshot of [${metadata.persistenceId}] with sequence number [${metadata.sequenceNr}] has no value in " +
-            "the column snapshot_data. Versions of the Cassandra plugin before 1.0 stored snapshots in another column, " +
-            "which this plugin doesn't read. See docs/migration.md."
+            "the column snapshot_data. Akka Persistence Cassandra before version 0.10 stored snapshots in another " +
+            "column, which this plugin doesn't read. See docs/migration.md."
         )
       )
     else {

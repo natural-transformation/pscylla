@@ -1,5 +1,5 @@
 {
-  description = "Pekko Persistence journal, snapshot store and queries for ScyllaDB";
+  description = "Journal, snapshot store and queries for Apache Pekko Persistence on ScyllaDB";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

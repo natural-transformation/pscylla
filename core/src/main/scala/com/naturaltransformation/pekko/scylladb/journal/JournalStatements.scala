@@ -38,7 +38,6 @@ private[scylladb] final class JournalStatements(settings: PluginSettings) {
        |  event_manifest, event, meta_ser_id, meta_ser_manifest, meta, tags)
        |VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""".stripMargin
 
-  // ScyllaDB needs both bounds for a range delete.
   def deleteMessages: String =
     s"""DELETE FROM $messages
        |WHERE persistence_id = ? AND partition_nr = ? AND sequence_nr >= 0 AND sequence_nr <= ?""".stripMargin

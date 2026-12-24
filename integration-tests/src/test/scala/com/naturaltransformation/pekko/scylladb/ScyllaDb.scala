@@ -41,6 +41,12 @@ object ScyllaDb {
 
   def image: String = sys.env.getOrElse("SCYLLADB_IMAGE", DefaultImage)
 
+  /**
+   * What every server of the tests needs, also when several of them run on one machine. By default a server takes 50000 slots
+   * for asynchronous I/O per shard. Many machines only have 65536, see fs.aio-max-nr.
+   */
+  val options: String = "--overprovisioned 1 --developer-mode 1 --max-networking-io-control-blocks 5000"
+
   /** For statements that are not part of what is tested. The driver session of the plugin is a different one. */
   lazy val session: CqlSession = {
     val Array(host, port) = contactPoint.split(":")
@@ -71,7 +77,7 @@ object ScyllaDb {
   def newContainer(): GenericContainer[?] = {
     val container = new GenericContainer(DockerImageName.parse(image))
     container.addExposedPort(9042)
-    container.setCommand("--smp 2 --memory 2G --overprovisioned 1 --developer-mode 1")
+    container.setCommand(s"--smp 2 --memory 2G $options")
     container.setWaitStrategy(
       Wait.forLogMessage(".*Starting listening for CQL clients.*", 1).withStartupTimeout(Duration.ofMinutes(3))
     )

@@ -1,7 +1,8 @@
 # Differences from Pekko Persistence Cassandra
 
 This project started from [Pekko Persistence Cassandra](https://github.com/apache/pekko-persistence-cassandra) 2.0.0. The
-tables, the public classes and most settings are the same. This page lists what is different, and why.
+tables are the same. Most public classes and settings are too, but with other names, see [migration.md](migration.md). This
+page lists what is different, and why.
 
 ## Other defaults
 
@@ -12,18 +13,21 @@ tables, the public classes and most settings are the same. This page lists what 
 | Compaction                             | `SizeTieredCompactionStrategy` | `IncrementalCompactionStrategy`                     |
 | Consistency of snapshots               | `ONE`                          | `QUORUM`                                            |
 | A node that does not answer            | wait for the timeout           | also ask another node after 500 ms                  |
+| Timeout of a request                   | 2 seconds                      | 11 seconds, the default of the ScyllaDB driver      |
 | `journal.circuit-breaker.call-timeout` | 10 seconds                     | 60 seconds                                          |
 
 **Replication.** ScyllaDB 2026.4 refuses new keyspaces with `SimpleStrategy` and tablets. With its default settings the
 Cassandra plugin can't create its keyspaces there. On 2026.1 it can, but they don't use tablets.
 
 **Snapshots.** A node that was down can miss the last snapshot. With `ONE` a recovery may ask only that node, and start from
-an older snapshot. If the events in between have been deleted, the persistent actor loses them without any error. In our
-test with three nodes, 27 of 150 recoveries lost events in this way after a node was back.
+an older snapshot. If the events in between have been deleted, the persistent actor loses them without any error. The
+documentation of the Cassandra plugin warns about this, and shows how to set `QUORUM`. In our test of this plugin with `ONE`
+and three nodes, 27 of 150 recoveries lost events in this way after a node was back.
 
-**Hanging nodes.** A node can hang while its connections stay open. In our test with three nodes, that stopped all
-persistent actors for about a minute. The driver now sends a request to another node when there is no answer after 500 ms
-(speculative execution). See the profiles in [reference.conf](../core/src/main/resources/reference.conf).
+**Hanging nodes.** A node can hang while its connections stay open. In our test of this plugin with three nodes, that
+stopped all persistent actors for about a minute. The driver of the Cassandra plugin waits only 2 seconds for an answer, and
+that of ScyllaDB 11 seconds, so it can differ there. The driver now sends a request to another node when there is no answer
+after 500 ms (speculative execution). See the profiles in [reference.conf](../core/src/main/resources/reference.conf).
 
 **Circuit breaker.** A recovery also writes tagged events that are missing. That can take longer than 10 seconds. After ten
 of these recoveries the journal would refuse everything for a while.
@@ -49,8 +53,8 @@ We have reproduced these with Pekko Persistence Cassandra 2.0.0 on ScyllaDB 2026
 - **`rebuildTagViewForPersistenceIds` ends too early** when several persistence ids that share a tag are rebuilt at the same
   time, or it fails with a timeout.
 
-Tests and a review found the following problems in code that comes from the Cassandra plugin. We did not try to reproduce
-them with that plugin itself.
+Tests and a review found the following problems in code that comes from the Cassandra plugin, or from Pekko Connectors
+Cassandra (the first two under "Connection"). We did not try to reproduce them with the original software.
 
 ### Events and snapshots
 
@@ -68,8 +72,8 @@ them with that plugin itself.
 
 ### Events by tag
 
-- The position in `tag_scanning` could be ahead of the events that had been written. The next recovery then skipped events,
-  or used their numbers again.
+- The position in `tag_scanning` could be ahead of the events that had been written. A recovery that started from a snapshot
+  then skipped events, or used their numbers again.
 - Queries drop an event when its number within the tag has been used before. That could also happen when a persistent actor
   started again during the repair of its tagged events, when the progress of a tag could not be saved, and after
   `Cleanup.deleteAll` with `neverUsePersistenceIdAgain = false`.
@@ -81,17 +85,19 @@ them with that plugin itself.
 ### Clocks
 
 Two clocks are never exactly the same. When a persistent actor moved to a node with a clock that is behind, its writes could
-lose against older ones. After a delete it could not recover any more, or later events were missing in `eventsByTag`. Such
-a query could also fail, or never deliver the first event of a persistence id. Now the last write always wins, and queries
-expect a difference of the clocks up to `eventual-consistency-delay`.
+lose against older ones, also against writes of the first node that arrived late. After a delete it could not recover any
+more, or later events were missing in `eventsByTag`. Such a query could also fail, or never deliver the first event of a
+persistence id. Now newer values win, and queries expect a difference of the clocks up to `eventual-consistency-delay`.
 
 An event can then have a higher offset than the ones after it. In that case its envelope gets a lower offset. An application
 that goes on from there may get a few events again, but it doesn't miss any.
 
 ### Tools
 
-- `Cleanup` and `Reconciliation` for a second plugin deleted data of the first one. Now the path of the plugin is all they
-  need: `new Cleanup(system, "second-plugin")`.
+- When the configuration of a second plugin was a copy of the first one, `Cleanup` and `Reconciliation` deleted data of the
+  first one, until `plugin-location` was changed too, in the sections `cleanup` and `reconciler` of the copy. Even then
+  `rebuildTagViewForPersistenceIds` read the events of the default plugin. Now the path of the plugin is all they need:
+  `new Cleanup(system, "second-plugin")`.
 - `Cleanup.deleteAll` left tagged events behind when they were older than `first-time-bucket`, or when the progress of the
   tag had not been saved. It failed for applications that only use the journal.
 - When deleting tagged events failed half way, no recovery repaired the rest. Now a failed delete is tried again.
@@ -119,7 +125,8 @@ that goes on from there may get a few events again, but it doesn't miss any.
 
 ## Good to know
 
-These work the same as in the Cassandra plugin.
+These also apply to the Cassandra plugin. But it has more problems when clocks differ, and when a sequence number is used
+twice, see above.
 
 - **One persistence id, one actor.** When two actors with the same persistence id run at the same time, a recovery keeps the
   events of the newer one.

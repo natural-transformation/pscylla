@@ -60,7 +60,7 @@ class DatabaseRestartSpec extends ScyllaSpec(DatabaseRestartSpec.config) with St
 
   private lazy val server: GenericContainer[?] = {
     val container = ScyllaDb.newContainer()
-    container.setCommand("--smp 1 --memory 1G --overprovisioned 1 --developer-mode 1")
+    container.setCommand(s"--smp 1 --memory 1G ${ScyllaDb.options}")
     container.setPortBindings(List(s"${DatabaseRestartSpec.port}:9042").asJava)
     container
   }

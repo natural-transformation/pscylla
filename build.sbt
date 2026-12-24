@@ -49,7 +49,7 @@ lazy val core = project
   .settings(
     commonSettings,
     name        := "pekko-scylladb",
-    description := "Pekko Persistence journal, snapshot store and queries for ScyllaDB",
+    description := "Journal, snapshot store and queries for Apache Pekko Persistence on ScyllaDB",
     Compile / packageBin / mappings ++= legalFiles.value,
     Compile / packageSrc / mappings ++= legalFiles.value,
     Compile / packageDoc / mappings ++= legalFiles.value,

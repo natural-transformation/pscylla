@@ -119,8 +119,8 @@ private[scylladb] final class EventSerialization(system: ActorSystem, bucketSize
   private def withoutValue(row: Row): Throwable =
     new IllegalStateException(
       s"The event of [${row.getString("persistence_id")}] with sequence number [${row.getLong("sequence_nr")}] has no " +
-        "value in the column event. Versions of the Cassandra plugin before 1.0 stored events in another column, which " +
-        "this plugin doesn't read. See docs/migration.md."
+        "value in the column event. Akka Persistence Cassandra before version 0.10 stored events in another column, " +
+        "which this plugin doesn't read. See docs/migration.md."
     )
 
   private def payloadOf(row: Row): SerializedPayload =

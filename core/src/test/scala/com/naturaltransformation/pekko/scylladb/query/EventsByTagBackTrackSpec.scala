@@ -70,8 +70,9 @@ class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackS
    */
   private def findingDelayedEvents(query: Query, finish: Probe => Unit): Unit = {
 
-    // Pekko Persistence Cassandra continues at the current time after the search. All rows that it has read before, and
-    // that downstream has not asked for, are lost.
+    // Pekko Persistence Cassandra continues at the current time after the search. A query for current events then ends
+    // without the rows that it has read before and that downstream has not asked for. A live query finds them with its
+    // next back track.
     "deliver the rows that wait for a slow downstream when it finds a delayed event" in {
       val views = newTable()
       val time  = currentTime() - 10000
@@ -82,7 +83,8 @@ class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackS
       finish(events)
     }
 
-    // The query of Pekko Persistence Cassandra fails, because it doesn't find numbers 1 and 2.
+    // Pekko Persistence Cassandra also looks before the offset. It delivers numbers 1 and 2 too, or fails when they are
+    // older than the previous time bucket.
     "not require events before its offset when it finds a delayed event of an unknown persistence id" in {
       val views = newTable()
       val start = currentTime() - 10000

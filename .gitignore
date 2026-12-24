@@ -9,7 +9,8 @@ target/
 /.vscode
 
 # from nix build
-result*
+/result
+/result-*
 
 # AI tools
 .claude

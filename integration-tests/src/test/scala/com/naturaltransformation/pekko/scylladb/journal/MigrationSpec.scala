@@ -28,8 +28,8 @@ import org.apache.pekko.persistence.journal.Tagged
  *
  * That plugin saves the position in tag_scanning when it gives events to the tag writer, and not when they have been
  * written. When the persistent actor stops in between, the position is ahead. That is no problem for its own recovery,
- * because it compares every event that it replays with the progress of the tags. This plugin only looks at the events
- * from the saved position on.
+ * unless there is a newer snapshot, because it compares every event that it replays with the progress of the tags. This
+ * plugin only looks at the events from the saved position on.
  */
 class MigrationSpec
     extends JournalSuite("""

@@ -122,7 +122,7 @@ class MissingEventsInBatchesSpec extends MissingEvents("""
   }
 
   "A row without an event" must {
-    // Versions of the Cassandra plugin before 1.0 have written these.
+    // Akka Persistence Cassandra before version 0.10 has written these.
     "fail the recovery with an explanation" in {
       val pid = newPid()
       cql(

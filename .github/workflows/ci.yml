@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest supported LTS version, and the latest version
+        # The newest LTS version, and the newest version
         scylladb: ['2026.1', '2026.4']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

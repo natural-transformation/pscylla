@@ -14,6 +14,18 @@
  * limitations under the License.
  */
 
+/*
+ * validIdentifier is based on validateKeyspaceName and validateTableName in PluginSettings.scala
+ * of the Apache Pekko project, which was derived from Akka. It has been changed for ScyllaDB.
+ *
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * license agreements; and to You under the Apache License, version 2.0:
+ *
+ *   https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Copyright (C) 2016-2020 Lightbend Inc. <https://www.lightbend.com>
+ */
+
 package com.naturaltransformation.pekko.scylladb.schema
 
 /** INTERNAL API: helpers to build CQL text. Only for schema statements, which can't have bind parameters. */

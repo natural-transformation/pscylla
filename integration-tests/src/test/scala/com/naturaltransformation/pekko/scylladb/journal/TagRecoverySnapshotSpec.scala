@@ -88,7 +88,8 @@ class TagRecoverySnapshotSpec extends ScyllaSpec(TagRecoverySpec.Config) with Ta
     }
   }
 
-  // Upstream only prepares the tag writers when events are replayed up to the end. So these start from 1 again there.
+  // When a recovery replays nothing although there are later events, Pekko Persistence Cassandra doesn't give the last
+  // numbers to the tag writers. So in the first two cases new events start from 1 again there.
   List(
     "without any replay"               -> Recovery.none,
     "with replay of the first events"  -> Recovery(toSequenceNr = 2),

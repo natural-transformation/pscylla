@@ -125,9 +125,7 @@ final class ScyllaNode private[cluster] (network: Network, val name: String, see
     c.withLabels(ScyllaCluster.Labels.asJava)
     c.addExposedPort(CqlPort)
     c.setCommand(
-      "--smp 1 --memory 1G --overprovisioned 1 --developer-mode 1 " +
-        // By default a node takes 50000 slots for asynchronous I/O. Many machines only have 65536, see fs.aio-max-nr.
-        "--max-networking-io-control-blocks 5000 " +
+      s"--smp 1 --memory 1G ${ScyllaDb.options} " +
         // Be patient, like the clients in the tests. The nodes can be slow when they share a busy machine.
         "--read-request-timeout-in-ms 10000 --write-request-timeout-in-ms 10000 " +
         s"--seeds $seed --endpoint-snitch GossipingPropertyFileSnitch --dc $DataCenter --rack $rack"
