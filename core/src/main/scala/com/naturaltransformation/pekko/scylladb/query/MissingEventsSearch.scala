@@ -33,8 +33,8 @@ import com.naturaltransformation.pekko.scylladb.{BucketSize, PersistenceId, TagP
  * @param to where to search (exclusive)
  * @param bucket the time bucket to query next
  * @param required numbers of events that must exist, because later ones of the same persistence id have been seen
- * @param optional numbers of events that may exist. Or they are before the offset where the query has started, or
- *                 they have expired.
+ * @param optional events with numbers below these may exist. Or they are before the offset where the query has started,
+ *                 or they have expired.
  * @param positions where the persistence ids are when the search is over
  * @param continueFrom offset where the query goes on when the search is over
  * @param requiredDeadline until when to look for the required events. The query fails if they are not found.
@@ -46,7 +46,7 @@ private[scylladb] final case class MissingEventsSearch(
   to: UUID,
   bucket: TimeBucket,
   required: Numbers,
-  optional: Numbers,
+  optional: Map[PersistenceId, TagPidSequenceNr],
   positions: Map[PersistenceId, TagPosition],
   continueFrom: UUID,
   requiredDeadline: Deadline,
@@ -57,9 +57,22 @@ private[scylladb] final case class MissingEventsSearch(
   def lookAt(event: TagViewRow): MissingEventsSearch = {
     val (pid, number) = (event.persistenceId, event.tagPidSequenceNr)
     if (contains(required, pid, number)) copy(found = event :: found, required = without(required, pid, number))
-    else if (contains(optional, pid, number)) copy(found = event :: found, optional = without(optional, pid, number))
-    else this
+    else
+      optional.get(pid) match {
+        case Some(first) if number < first =>
+          // The events between this one and the first one that was known must exist after all.
+          copy(
+            found = event :: found,
+            required = withNumbers(required, pid, number + 1 until first),
+            optional = if (number > 1) optional.updated(pid, number) else optional - pid
+          )
+        case _ => this
+      }
   }
+
+  /** How many events must exist if this one does, see `lookAt`. */
+  def missingAfter(event: TagViewRow): Long =
+    optional.get(event.persistenceId).fold(0L)(first => math.max(0L, first - event.tagPidSequenceNr - 1))
 
   def isComplete: Boolean = required.isEmpty && optional.isEmpty
 
@@ -68,19 +81,7 @@ private[scylladb] final case class MissingEventsSearch(
     Option.when(bucket == firstBucket && !bucket.within(from))(copy(bucket = bucket.previous(1)))
 
   /** Call this when both buckets have been searched. The search goes on from the start, unless it has an outcome. */
-  def afterBothBuckets: MissingEventsSearch = {
-    // An optional event must exist after all, when one with a lower number has been found.
-    val lowestFound       = found.groupMapReduce(_.persistenceId)(_.tagPidSequenceNr)(math.min)
-    val (exist, mayExist) = optional.toList.flatMap { case (pid, numbers) => numbers.map(pid -> _) }.partition {
-      case (pid, number) => lowestFound.get(pid).exists(number > _)
-    }
-    copy(
-      bucket = firstBucket,
-      required =
-        exist.foldLeft(required) { case (all, (pid, n)) => all.updated(pid, all.getOrElse(pid, Set.empty) + n) },
-      optional = mayExist.groupMap(_._1)(_._2).map { case (pid, numbers) => pid -> numbers.toSet }
-    )
-  }
+  def afterBothBuckets: MissingEventsSearch = copy(bucket = firstBucket)
 
   /** What to do now. `None` means that the search is not over. */
   def outcome: Option[Outcome] =
@@ -119,25 +120,32 @@ private[scylladb] object MissingEventsSearch {
   private def without(numbers: Numbers, pid: PersistenceId, number: TagPidSequenceNr): Numbers =
     numbers.updatedWith(pid)(_.map(_ - number).filter(_.nonEmpty))
 
-  /** Searches for the events before `event`, starting with number `first`. `event` is delivered after them. */
+  private def withNumbers(numbers: Numbers, pid: PersistenceId, more: Iterable[TagPidSequenceNr]): Numbers =
+    numbers.updatedWith(pid)(present => Some(present.getOrElse(Set.empty) ++ more).filter(_.nonEmpty))
+
+  /**
+   * Searches for the events before `event`, which is delivered after them.
+   *
+   * @param lastKnown number of the last event that the query has seen of the persistence id. If there is none, then it is
+   *                  not certain that earlier events exist.
+   */
   def before(
     event: TagViewRow,
-    first: TagPidSequenceNr,
-    mustExist: Boolean,
+    lastKnown: Option[TagPidSequenceNr],
     from: UUID,
     bucketSize: BucketSize,
     requiredDeadline: Deadline,
     optionalDeadline: Deadline
   ): MissingEventsSearch = {
-    val numbers = Map(event.persistenceId -> (first until event.tagPidSequenceNr).toSet)
+    val (pid, number) = (event.persistenceId, event.tagPidSequenceNr)
     MissingEventsSearch(
       found = List(event),
       from,
       to = event.offset,
       TimeBucket(event.offset, bucketSize),
-      required = if (mustExist) numbers else Map.empty,
-      optional = if (mustExist) Map.empty else numbers,
-      Map(event.persistenceId -> TagPosition(event.tagPidSequenceNr, event.offset)),
+      required = lastKnown.map(last => pid -> (last + 1 until number).toSet).toMap,
+      optional = if (lastKnown.isEmpty) Map(pid -> number) else Map.empty,
+      positions = Map(pid -> TagPosition(number, event.offset)),
       continueFrom = event.offset,
       requiredDeadline,
       optionalDeadline
@@ -176,7 +184,7 @@ private[scylladb] object MissingEventsSearch {
         pid -> (known.get(pid).fold(1L)(_.tagPidSequenceNr + 1) to position.tagPidSequenceNr).toSet
       } ++ uncertain.map { case (pid, position) => pid -> Set(position.tagPidSequenceNr) },
       optional = uncertain.collect {
-        case (pid, position) if position.tagPidSequenceNr > 1 => pid -> (1L until position.tagPidSequenceNr).toSet
+        case (pid, position) if position.tagPidSequenceNr > 1 => pid -> position.tagPidSequenceNr
       },
       positions = last,
       continueFrom = query,

@@ -23,7 +23,7 @@ import scala.concurrent.duration._
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
 import com.naturaltransformation.pekko.scylladb.journal.TimeBucket
-import com.naturaltransformation.pekko.scylladb.query.MissingEventsSearch.{Failed, Finished, Numbers}
+import com.naturaltransformation.pekko.scylladb.query.MissingEventsSearch.{Failed, Finished}
 import com.naturaltransformation.pekko.scylladb.util.TimeUuids
 import com.naturaltransformation.pekko.scylladb.{Minute, PersistenceId}
 
@@ -48,13 +48,12 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
 
   private def before(
     event: TagViewRow,
-    first: Long,
-    mustExist: Boolean = true,
+    lastKnown: Option[Long],
     from: UUID = at(0),
     requiredDeadline: Deadline = later,
     optionalDeadline: Deadline = later
   ): MissingEventsSearch =
-    MissingEventsSearch.before(event, first, mustExist, from, Minute, requiredDeadline, optionalDeadline)
+    MissingEventsSearch.before(event, lastKnown, from, Minute, requiredDeadline, optionalDeadline)
 
   private def delayed(
     last: Map[PersistenceId, TagPosition],
@@ -84,7 +83,7 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
   "A search before an event" must {
 
     "look for all numbers between the last known one and the event" in {
-      val search = before(event("p", 6, seconds = 30), first = 3)
+      val search = before(event("p", 6, seconds = 30), lastKnown = Some(2))
       search.required shouldBe Map("p" -> Set(3L, 4L, 5L))
       search.optional shouldBe empty
       search.isComplete shouldBe false
@@ -92,15 +91,15 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
     }
 
     "only look for events that may exist when nothing is known about the persistence id" in {
-      val search = before(event("p", 3, seconds = 30), first = 1, mustExist = false)
+      val search = before(event("p", 3, seconds = 30), lastKnown = None)
       search.required shouldBe empty
-      search.optional shouldBe Map("p" -> Set(1L, 2L))
+      search.optional shouldBe Map("p" -> 3L)
       search.isComplete shouldBe false
       search.outcome shouldBe None
     }
 
     "be complete when all have been found, and deliver the event after them" in {
-      val search = before(event("p", 4, seconds = 30), first = 2)
+      val search = before(event("p", 4, seconds = 30), lastKnown = Some(1))
         .lookAt(event("p", 3, seconds = 20))
         .lookAt(event("p", 2, seconds = 10))
       search.isComplete shouldBe true
@@ -112,22 +111,24 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
     }
 
     "ignore all other events" in {
-      val search = before(event("p", 4, seconds = 30), first = 3)
+      val search = before(event("p", 4, seconds = 30), lastKnown = Some(2))
       val others = List(event("p", 2, seconds = 5), event("p", 5, seconds = 25), event("q", 3, seconds = 20))
       others.foldLeft(search)(_ lookAt _) shouldBe search
     }
 
     "not deliver an event twice when it is found again" in {
       val found = event("p", 3, seconds = 20)
-      numbersOf(before(event("p", 4, seconds = 30), first = 2).lookAt(found).lookAt(found).result) shouldBe
-        List("p" -> 3, "p" -> 4)
+      List(Some(1L), None).foreach { lastKnown =>
+        numbersOf(before(event("p", 4, seconds = 30), lastKnown).lookAt(found).lookAt(found).result) shouldBe
+          List("p" -> 3, "p" -> 4)
+      }
     }
   }
 
   "The time buckets of a search" must {
 
     "be that of the event, and then the one before" in {
-      val search = before(event("p", 3, seconds = 150), first = 2, from = at(10))
+      val search = before(event("p", 3, seconds = 150), Some(1), from = at(10))
       search.bucket shouldBe bucket(2)
       val previous = search.previousBucket.get
       previous.bucket shouldBe bucket(1)
@@ -137,12 +138,12 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
     }
 
     "not include the previous one when the search starts after it" in {
-      before(event("p", 3, seconds = 150), first = 2, from = at(120)).previousBucket shouldBe None
-      before(event("p", 3, seconds = 150), first = 2, from = at(119)).previousBucket should not be empty
+      before(event("p", 3, seconds = 150), Some(1), from = at(120)).previousBucket shouldBe None
+      before(event("p", 3, seconds = 150), Some(1), from = at(119)).previousBucket should not be empty
     }
 
     "be searched again, starting with that of the event" in {
-      val search = before(event("p", 3, seconds = 150), first = 2, from = at(10))
+      val search = before(event("p", 3, seconds = 150), Some(1), from = at(10))
       val again  = search.previousBucket.get.afterBothBuckets
       again shouldBe search
       again.previousBucket should not be empty
@@ -151,44 +152,49 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
 
   "Events that may exist" must {
     // the query has started at an offset, and sees number 6 first
-    val search = before(event("p", 6, seconds = 30), first = 1, mustExist = false)
+    val search = before(event("p", 6, seconds = 30), lastKnown = None)
 
     "be required when an event before them has been found" in {
-      val next = search.lookAt(event("p", 3, seconds = 20)).afterBothBuckets
+      val next = search.lookAt(event("p", 3, seconds = 20))
       next.required shouldBe Map("p" -> Set(4L, 5L))
-      next.optional shouldBe Map("p" -> Set(1L, 2L))
+      next.optional shouldBe Map("p" -> 3L)
+
+      val last = next.lookAt(event("p", 1, seconds = 10))
+      last.required shouldBe Map("p" -> Set(2L, 4L, 5L))
+      last.optional shouldBe empty
     }
 
     "stay optional when only later events have been found" in {
-      val next = search.lookAt(event("p", 5, seconds = 20)).afterBothBuckets
+      val next = search.lookAt(event("p", 5, seconds = 20))
       next.required shouldBe empty
-      next.optional shouldBe Map("p" -> Set(1L, 2L, 3L, 4L))
+      next.optional shouldBe Map("p" -> 5L)
     }
 
     "stay optional for other persistence ids" in {
       val last = Map("p" -> TagPosition(4, at(30)), "q" -> TagPosition(3, at(40)))
-      val next = delayed(last, allMustExist = false).lookAt(event("p", 2, seconds = 10)).afterBothBuckets
+      val next = delayed(last, allMustExist = false).lookAt(event("p", 2, seconds = 10))
       next.required shouldBe Map("p" -> Set(3L, 4L), "q" -> Set(3L))
-      next.optional shouldBe Map("p" -> Set(1L), "q" -> Set(1L, 2L))
+      next.optional shouldBe Map("p" -> 2L, "q" -> 3L)
     }
 
-    "all be required when the first one has been found" in {
-      val next = search.lookAt(event("p", 1, seconds = 20)).afterBothBuckets
-      next.required shouldBe Map("p" -> Set(2L, 3L, 4L, 5L))
-      next.optional shouldBe empty
+    "tell how many events are missing when an earlier one exists" in {
+      search.missingAfter(event("p", 1, seconds = 20)) shouldBe 4
+      search.missingAfter(event("p", 5, seconds = 20)) shouldBe 0
+      search.missingAfter(event("p", 7, seconds = 20)) shouldBe 0
+      search.missingAfter(event("q", 1, seconds = 20)) shouldBe 0
     }
   }
 
   "The outcome of a search" must {
 
     "be a failure when a required event has not been found in time" in {
-      val search = before(event("p", 3, seconds = 30), first = 2, requiredDeadline = overdue)
+      val search = before(event("p", 3, seconds = 30), lastKnown = Some(1), requiredDeadline = overdue)
       search.outcome shouldBe Some(Failed)
       search.lookAt(event("p", 2, seconds = 20)).outcome shouldBe Some(Finished)
     }
 
     "be fine when an optional event has not been found in time" in {
-      val search = before(event("p", 3, seconds = 30), first = 1, mustExist = false, optionalDeadline = overdue)
+      val search = before(event("p", 3, seconds = 30), lastKnown = None, optionalDeadline = overdue)
       search.outcome shouldBe Some(Finished)
       numbersOf(search.result) shouldBe List("p" -> 3)
     }
@@ -208,14 +214,9 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
 
     "depend on that deadline too when events turn out to be required" in {
       val (required, optional) = (later, overdue)
-      val search = before(
-        event("p", 4, seconds = 30),
-        first = 1,
-        mustExist = false,
-        requiredDeadline = required,
-        optionalDeadline = optional
-      )
-      val next = search.lookAt(event("p", 2, seconds = 10)).afterBothBuckets
+      val search =
+        before(event("p", 4, seconds = 30), lastKnown = None, requiredDeadline = required, optionalDeadline = optional)
+      val next = search.lookAt(event("p", 2, seconds = 10))
       next.outcome shouldBe None
       next.deadline shouldBe required
       next.lookAt(event("p", 3, seconds = 20)).outcome shouldBe Some(Finished)
@@ -237,9 +238,9 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
     "not require earlier events of an unknown persistence id when the query has an offset" in {
       val search = delayed(last, known, allMustExist = false)
       search.required shouldBe Map("p" -> Set(3L, 4L), "q" -> Set(2L))
-      search.optional shouldBe Map("q" -> Set(1L))
+      search.optional shouldBe Map("q" -> 2L)
       // there is nothing before the first event
-      delayed(Map("q" -> TagPosition(1, at(40))), allMustExist = false).optional shouldBe (Map.empty: Numbers)
+      delayed(Map("q" -> TagPosition(1, at(40))), allMustExist = false).optional shouldBe empty
     }
 
     "start in the time bucket of the last event, and include that event" in {
