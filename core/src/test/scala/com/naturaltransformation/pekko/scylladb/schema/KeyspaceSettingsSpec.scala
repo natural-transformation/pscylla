@@ -16,6 +16,8 @@
 
 package com.naturaltransformation.pekko.scylladb.schema
 
+import com.typesafe.config.{ConfigException, ConfigFactory}
+
 import com.naturaltransformation.pekko.scylladb.TestSettings
 
 import org.scalatest.matchers.should.Matchers
@@ -58,18 +60,23 @@ class KeyspaceSettingsSpec extends AnyWordSpec with Matchers {
         Table(
           "setting",
           """data-center-replication-factors = ["dc1:3", "dc2:2"]""",
-          """data-center-replication-factors = "dc1:3,dc2:2"""",
-          """data-center-replication-factors = " dc1 : 3 , dc2:2, """",
+          """data-center-replication-factors = [" dc1 : 3 ", "dc2:2"]""",
           // This is how lists look in system properties: -Dpekko...data-center-replication-factors.0=dc1:3
           """data-center-replication-factors.0 = "dc1:3", data-center-replication-factors.1 = "dc2:2""""
         )
       )(setting => replication(s"replication-factor = 5, $setting") shouldBe expected)
     }
 
+    // The setting has a list as default. So an actor system refuses a string for `pekko.persistence.scylladb`.
+    "read those numbers from a string only in a plugin configuration that is outside of `pekko`" in {
+      val setting = """data-center-replication-factors = "dc1:3, dc2:2,""""
+      a[ConfigException.ValidationFailed] should be thrownBy keyspace(setting)
+      val config = ConfigFactory.parseString(setting).withFallback(TestSettings.config().getConfig("journal"))
+      Replication(config).cql shouldBe "{'class': 'NetworkTopologyStrategy', 'dc1': 3, 'dc2': 2}"
+    }
+
     "use the same number everywhere if no data center is configured" in {
       replication("replication-factor = 3, data-center-replication-factors = []") shouldBe
-        "{'class': 'NetworkTopologyStrategy', 'replication_factor': 3}"
-      replication("""replication-factor = 3, data-center-replication-factors = """"") shouldBe
         "{'class': 'NetworkTopologyStrategy', 'replication_factor': 3}"
     }
 

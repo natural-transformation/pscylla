@@ -24,11 +24,14 @@ import org.apache.pekko.actor.ActorSystem
 object TestSettings {
 
   /** @param overrides HOCON with paths relative to the section of the plugin, e.g. `journal.table = "m"` */
-  def config(overrides: String = ""): Config =
-    ConfigFactory
-      .parseString(overrides)
-      .withFallback(ConfigFactory.defaultReference().getConfig(PluginSettings.DefaultConfigPath))
-      .resolve()
+  def config(overrides: String = ""): Config = {
+    val reference = ConfigFactory.defaultReference()
+    val config    =
+      ConfigFactory.parseString(overrides).atPath(PluginSettings.DefaultConfigPath).withFallback(reference).resolve()
+    // Every actor system does this. It doesn't start when a setting has another type than its default.
+    config.checkValid(reference, "pekko")
+    config.getConfig(PluginSettings.DefaultConfigPath)
+  }
 
   def apply(overrides: String = "")(implicit system: ActorSystem): PluginSettings =
     PluginSettings(system, config(overrides))
