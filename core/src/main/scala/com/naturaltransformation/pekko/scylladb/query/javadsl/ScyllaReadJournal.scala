@@ -113,7 +113,7 @@ final class ScyllaReadJournal(
    * To tag events you create an `org.apache.pekko.persistence.journal.EventAdapter` that wraps the events
    * in a `org.apache.pekko.persistence.journal.Tagged` with the given `tags`.
    *
-   * You can use [[pekko.persistence.query.NoOffset]] to retrieve all events with a given tag or
+   * You can use [[org.apache.pekko.persistence.query.NoOffset NoOffset]] to retrieve all events with a given tag or
    * retrieve a subset of all events by specifying a [[org.apache.pekko.persistence.query.TimeBasedUUID TimeBasedUUID]] `offset`.
    *
    * The offset of each event is provided in the streamed envelopes returned,

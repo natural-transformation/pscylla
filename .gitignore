@@ -15,3 +15,7 @@ result*
 .claude
 .cursor
 CLAUDE.md
+
+# sbtix also writes the locks of the sbt plugins into every module. The ones in project/ are enough.
+/core/project/
+/integration-tests/project/

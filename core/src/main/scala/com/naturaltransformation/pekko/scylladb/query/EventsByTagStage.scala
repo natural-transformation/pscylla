@@ -65,12 +65,7 @@ private[scylladb] object EventsByTagStage {
 /**
  * INTERNAL API: walks the tag_views table.
  *
- * For current queries:
- * Moves to the next timebucket when there are no more events. If
- * the current time bucket is today then the query ends when it is exhausted.
- *
- * For live queries:
- * Plays all events up to this current time bucket. Scheduling a timer to poll for more.
+ * It goes from one time bucket to the next. In the last one a current query completes, and a live query polls for more.
  *
  * @param endOffset where a current query ends. Live queries don't have it.
  * @param refreshInterval how often a live query looks for new events. Current queries don't have it.
