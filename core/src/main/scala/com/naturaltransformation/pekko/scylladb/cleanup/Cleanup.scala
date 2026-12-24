@@ -20,6 +20,7 @@ import com.datastax.oss.driver.api.core.cql.Row
 
 import com.naturaltransformation.pekko.scylladb.journal.{EventDeletion, SequenceNrs}
 import com.naturaltransformation.pekko.scylladb.reconciler.{Reconciliation, ReconciliationSettings}
+import com.naturaltransformation.pekko.scylladb.session.MissingTable
 import com.naturaltransformation.pekko.scylladb.snapshot.{SnapshotStatements, SnapshotTable}
 import com.naturaltransformation.pekko.scylladb.{FutureDone, PluginContext}
 
@@ -193,7 +194,7 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
    * Events in `messages` (journal) table are not deleted and snapshots are not deleted.
    */
   def deleteAllTaggedEvents(persistenceId: String): Future[Done] =
-    tags.tagsForPersistenceId(persistenceId).flatMap { all =>
+    tagsOf(persistenceId).flatMap { all =>
       all.foldLeft(FutureDone) { (previous, tag) =>
         previous.flatMap { _ =>
           // This reads the whole tag, so the timeout for single operations doesn't make sense.
@@ -202,6 +203,12 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
           }
         }
       }
+    }
+
+  /** There are no tags if events by tag are switched off, and the tables for them don't exist. */
+  private def tagsOf(persistenceId: String): Future[Set[String]] =
+    tags.tagsForPersistenceId(persistenceId).recover {
+      case MissingTable() if !plugin.settings.eventsByTagSettings.eventsByTagEnabled => Set.empty
     }
 
   /**

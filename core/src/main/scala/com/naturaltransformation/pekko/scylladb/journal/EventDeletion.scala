@@ -18,7 +18,7 @@ import scala.concurrent.{ExecutionContext, Future}
 import com.datastax.oss.driver.api.core.cql.Statement
 
 import com.naturaltransformation.pekko.scylladb.journal.Partitions.partitionNr
-import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
+import com.naturaltransformation.pekko.scylladb.session.{MissingTable, ScyllaSession}
 import com.naturaltransformation.pekko.scylladb.{FutureDone, FutureUnit}
 
 import org.apache.pekko.Done
@@ -67,13 +67,17 @@ private[scylladb] final class EventDeletion(
     }
 
   /** Removes what is left of a persistence id after its events have been deleted. It must not be used again. */
-  def forget(persistenceId: String): Future[Done] =
+  def forget(persistenceId: String): Future[Done] = {
+    def delete(statement: String): Future[Done] =
+      session.prepare(statement).flatMap(ps => execute(ps.bind(persistenceId)))
+
     for {
-      deleteDeletedTo             <- session.prepare(statements.deleteDeletedTo)
-      _                           <- execute(deleteDeletedTo.bind(persistenceId))
-      deleteFromAllPersistenceIds <- session.prepare(statements.deleteFromAllPersistenceIds)
-      _                           <- execute(deleteFromAllPersistenceIds.bind(persistenceId))
+      _ <- delete(statements.deleteDeletedTo)
+      _ <- delete(statements.deleteFromAllPersistenceIds).recover {
+             case MissingTable() if !settings.supportAllPersistenceIds => Done
+           }
     } yield Done
+  }
 
   private def ifSupported(delete: => Future[Unit]): Future[Unit] =
     if (settings.supportDeletes) delete
