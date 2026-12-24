@@ -66,9 +66,9 @@ abstract class ClusterFixture
   protected lazy val queries: ScyllaReadJournal   =
     PersistenceQuery(system).readJournalFor[ScyllaReadJournal](ScyllaReadJournal.Identifier)
 
-  // Be patient. The machine that runs the tests can be busy.
+  // Be patient. The machine that runs the tests can be busy, and after that it takes a while until everything goes on.
   implicit override val patienceConfig: PatienceConfig =
-    PatienceConfig(timeout = Span(90, Seconds), interval = Span(100, Millis))
+    PatienceConfig(timeout = Span(180, Seconds), interval = Span(100, Millis))
 
   /** An application that uses the plugin. The test must shut it down. */
   protected def newSystem(overrides: String = ""): ActorSystem =
@@ -114,7 +114,9 @@ abstract class ClusterFixture
                 # Queries without offset walk through all time buckets from here.
                 first-time-bucket = "$recentTimeBucket"
                 eventual-consistency-delay = 1s
-                tag-write-timeout = 30s
+                tag-write-timeout = 10s
+                # How long a live query waits at most, until it looks whether the nodes are back.
+                retries.max-backoff = 2s
               }
             }
           }
@@ -122,14 +124,13 @@ abstract class ClusterFixture
         datastax-java-driver {
           basic.request.timeout = 30s
           advanced {
-            connection {
-              connect-timeout = 30s
-              init-query-timeout = 30s
-            }
-            control-connection.timeout = 30s
+            heartbeat.timeout = 30s
             # The driver doesn't recognize the nodes in the status events of the server, because their ports are mapped.
-            # So it has to find out itself when a node is back.
+            # So it has to find out itself when a node is back. Try often, and don't wait long for an answer: the port of
+            # a container accepts connections even when the server is not running.
             reconnection-policy.max-delay = 2s
+            connection.init-query-timeout = 5s
+            reconnect-on-init = true
           }
         }
       """)

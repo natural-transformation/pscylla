@@ -22,13 +22,13 @@ import java.util.concurrent.atomic.AtomicInteger
 import scala.concurrent.duration._
 import scala.jdk.CollectionConverters._
 
-import org.apache.pekko.actor.{ActorLogging, ActorSystem, Props}
+import org.apache.pekko.actor.{ActorLogging, ActorRef, ActorSystem, Props}
 import org.apache.pekko.pattern.{BackoffOpts, BackoffSupervisor}
 import org.apache.pekko.persistence.journal.Tagged
 import org.apache.pekko.persistence.{PersistentActor, RecoveryCompleted}
 
 /**
- * A persistent actor that persists one event after the other, until `stop` is called.
+ * A persistent actor that persists one event after the other, until `finish` is called.
  *
  * It stops when the journal fails, like every persistent actor. Then its supervisor starts it again. After the recovery
  * it goes on with a new event. No event is ever persisted twice, so duplicates in the journal can be recognized.
@@ -40,9 +40,12 @@ final class BusyEntity(val pid: String, tag: String)(implicit system: ActorSyste
   private val stored  = new ConcurrentLinkedQueue[String]
   private val failed  = new ConcurrentLinkedQueue[Throwable]
 
-  private val supervisor = system.actorOf(
+  /** Runs as long as the persistent actor is used. */
+  val supervisor: ActorRef = system.actorOf(
     BackoffSupervisor.props(
-      BackoffOpts.onStop(Props(new Entity), childName = pid, minBackoff = 100.millis, maxBackoff = 1.second, 0.2)
+      BackoffOpts
+        .onStop(Props(new Entity), childName = pid, minBackoff = 100.millis, maxBackoff = 1.second, 0.2)
+        .withFinalStopMessage(_ == Finish)
     )
   )
 
@@ -52,8 +55,8 @@ final class BusyEntity(val pid: String, tag: String)(implicit system: ActorSyste
   /** Why the persistent actor had to start again. */
   def failures: List[Throwable] = failed.asScala.toList
 
-  /** An event that is just being written may still be stored after this. */
-  def stop(): Unit = system.stop(supervisor)
+  /** Stops when the event that is just being written has been stored. Then the supervisor stops too. */
+  def finish(): Unit = supervisor ! Finish
 
   private class Entity extends PersistentActor with ActorLogging {
     import context.dispatcher
@@ -65,7 +68,10 @@ final class BusyEntity(val pid: String, tag: String)(implicit system: ActorSyste
       case _                 => // only the number of the next event matters, and that is not in the journal
     }
 
-    override def receiveCommand: Receive = { case Next => persistNext() }
+    override def receiveCommand: Receive = {
+      case Next   => persistNext()
+      case Finish => context.stop(self)
+    }
 
     private def persistNext(): Unit =
       persist(Tagged(s"$pid-event-${created.incrementAndGet()}", Set(tag))) { persisted =>
@@ -87,4 +93,5 @@ final class BusyEntity(val pid: String, tag: String)(implicit system: ActorSyste
 object BusyEntity {
   private val PauseBetweenEvents = 10.millis
   private case object Next
+  private case object Finish
 }

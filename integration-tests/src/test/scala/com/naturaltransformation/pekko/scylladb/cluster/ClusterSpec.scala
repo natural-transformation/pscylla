@@ -70,8 +70,9 @@ class ClusterSpec extends ClusterFixture {
     val entities = List.fill(5)(new BusyEntity(newPid(), tag)(application))
     awaitProgress(entities)
     try test(entities)
-    finally entities.foreach(_.stop())
+    finally entities.foreach(_.finish())
 
+    entities.foreach(entity => awaitStopped(entity.supervisor))
     entities.foreach(checkEvents(_, live))
     currentEventsOfTag(tag) should have size entities.map(entity => live.eventsOf(entity.pid).size).sum
     live.isRunning shouldBe true // it must not have failed
