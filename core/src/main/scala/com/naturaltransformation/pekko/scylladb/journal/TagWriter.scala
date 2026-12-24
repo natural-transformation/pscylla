@@ -148,6 +148,9 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
     case _ => None
   }
 
+  // Without a pause a writer with a flush interval of 0 would be busy all the time while the database is not available.
+  private val retryInterval = settings.flushInterval.max(100.millis)
+
   private val minDurationBetweenWarnings = 5.seconds
   private var nextBufferWarning          = Deadline.now
   private var nextBufferFullError        = Deadline.now
@@ -255,7 +258,7 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
           "The write will be retried. Reason {}",
         reason
       )
-      timers.startSingleTimer(FlushKey, InternalFlush, settings.flushInterval)
+      timers.startSingleTimer(FlushKey, InternalFlush, retryInterval)
       parent ! TagWriters.TagWriteFailed(reason)
       awaitingFlush.foreach(_ ! Status.Failure(reason))
       become(idle(buffer.writeFailed(), tagPidSequenceNrs))

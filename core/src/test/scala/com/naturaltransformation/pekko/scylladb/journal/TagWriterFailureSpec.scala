@@ -117,6 +117,24 @@ class TagWriterFailureSpec extends TagWriterFixture {
       sender.expectMsg(Done)
     }
 
+    // Without a pause this would be a busy loop that logs a warning each time, as long as the database is not available.
+    "wait a moment before it writes again when the flush interval is 0" in
+      new Setup(defaultSettings.copy(flushInterval = Duration.Zero)) {
+        storage.eventWrites.fail(DatabaseFailure)
+        storage.eventWrites.fail(DatabaseFailure)
+        val e1 = event("p1", 1)
+        writer ! TagWrite(Vector(e1))
+        (1 to 2).foreach { _ =>
+          expectWrite(e1 -> 1)
+          expectWriteFailure()
+          expectNoWrite()
+          timePasses(1.second)
+        }
+        expectWrite(e1 -> 1)
+        expectProgress(e1, 1)
+        sender.expectMsg(Done)
+      }
+
     "try again right away when new events arrive after a failure" in new Setup(defaultSettings.copy(maxBatchSize = 2)) {
       storage.eventWrites.fail(DatabaseFailure)
       val events = (1L to 4L).map(event("p1", _))
