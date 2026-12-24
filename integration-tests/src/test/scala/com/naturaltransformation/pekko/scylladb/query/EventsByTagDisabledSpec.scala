@@ -75,7 +75,7 @@ class EventsByTagDisabledSpec
       val other = newSystem("pekko.persistence.scylladb.events-by-tag.enabled = on")
       try {
         val journal = PersistenceQuery(other).readJournalFor[ScyllaReadJournal](ScyllaReadJournal.Identifier)
-        journal.initialize().futureValue
+        journal.initialize().futureValue(timeout(60.seconds)) // creates the tables
         persistTagged(start(pid, in = other), Set("late"), "3")
         tagNumbers("late", pid) shouldBe numbered(1L to 3L)
         journal.currentEventsByTag("late", NoOffset).map(_.event).runWith(Sink.seq).futureValue shouldBe List(
