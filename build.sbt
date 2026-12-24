@@ -52,6 +52,8 @@ lazy val integrationTests = project
     // Most of the time is spent waiting for timers. So run some suites at the same time in one JVM, on one server.
     Test / testForkedParallel    := true,
     Test / testForkedParallelism := Some(4),
+    // Pekko remoting needs this. There are tests with a cluster.
+    Test / javaOptions += "--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED",
     libraryDependencies ++= Seq(
       "org.apache.pekko"  %% "pekko-actor-testkit-typed" % pekkoVersion          % Test,
       "org.apache.pekko"  %% "pekko-persistence-tck"     % pekkoVersion          % Test,
