@@ -177,9 +177,8 @@ class DeletedProgressSpec
       val db = afterDelete(Seq.fill(1500)(red))
       // The first attempt to start the tag is hidden, and the second one is on its way.
       var starts   = 0
-      val starting = new Barrier(s =>
-        s.cql == statements.insertTagProgress && s.values(3) == 0L && { starts += 1; starts == 2 }
-      )
+      val starting =
+        new Barrier(s => s.cql == statements.insertTagProgress && s.values(3) == 0L && { starts += 1; starts == 2 })
       val actor = newActor()
       val first = new Node(db.slowDriver(arrives = starting)).recover(1500, actor)
       starting.awaitReached()
@@ -198,12 +197,10 @@ class DeletedProgressSpec
     // the one of the second recovery.
     "not replace newer progress when its persistent actor has moved twice" in {
       awaitCond(System.currentTimeMillis() % 10000 < 8000)
-      val db = afterDelete(Seq.fill(5)(red))
+      val db                     = afterDelete(Seq.fill(5)(red))
       def secondStart(): Barrier = {
         var starts = 0
-        new Barrier(s =>
-          s.cql == statements.insertTagProgress && s.values(3) == 0L && { starts += 1; starts == 2 }
-        )
+        new Barrier(s => s.cql == statements.insertTagProgress && s.values(3) == 0L && { starts += 1; starts == 2 })
       }
       val (first, second) = (secondStart(), secondStart())
       val (actor1, node1) = (newActor(), new Node(db.slowDriver(arrives = first)))
@@ -230,9 +227,10 @@ class DeletedProgressSpec
       val db     = afterDelete(Seq.fill(5)(red))
       val answer = Promise[Unit]()
       var reads  = 0
-      val slow   = db.slowDriver(answered = s =>
-        if (s.cql == statements.selectTagProgressForPersistenceId && { reads += 1; reads == 2 }) answer.future
-        else Future.unit
+      val slow   = db.slowDriver(answered =
+        s =>
+          if (s.cql == statements.selectTagProgressForPersistenceId && { reads += 1; reads == 2 }) answer.future
+          else Future.unit
       )
       val actor = newActor()
       val first = new Node(slow).recover(5, actor)

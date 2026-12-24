@@ -159,7 +159,7 @@ class RepairInSeveralAttemptsSpec
           val restarts = BackoffOpts.onStop(TestEntity.props(pid), "entity", 200.millis, 1.second, randomFactor = 0.2)
           node.actorOf(BackoffSupervisor.props(restarts))
         }
-        val probe    = TestProbe()(node)
+        val probe = TestProbe()(node)
         entities.foreach { entity =>
           probe.awaitAssert(
             {
