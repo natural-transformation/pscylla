@@ -125,9 +125,12 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
         val byTag = events.flatMap(event => event.tags.toList.map(_ -> event)).groupMap(_._1)(_._2)
         Future
           .traverse(byTag.toList) { case (tag, tagged) => askTagActor(tag, TagWrite(tagged)) }
-          .map { _ =>
-            self ! EventsWritten(events)
-            Done
+          .map { answers =>
+            if (answers.contains(ActorNotRunning)) ActorNotRunning
+            else {
+              self ! EventsWritten(events)
+              Done
+            }
           }
           .pipeTo(sender())
       }

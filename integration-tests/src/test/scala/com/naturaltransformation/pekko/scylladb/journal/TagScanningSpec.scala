@@ -73,4 +73,18 @@ class TagScanningSpec
       currentEventsOfTag(tag) shouldBe List("1", "2", "3", "4")
     }
   }
+
+  "The next recovery" must {
+
+    "not wait for tag writes that were dropped because the actor stopped" in {
+      val (pid, tag) = (newPid(), newTag())
+      stopBeforeTagWrite(pid, tag)
+
+      val before = System.nanoTime()
+      start(pid)
+      // Nobody answers a dropped write. Then it takes 10 seconds until the wait is given up.
+      (System.nanoTime() - before).nanos should be < 9.seconds
+      tagNumbers(tag, pid) shouldBe numbered(1L to 3L)
+    }
+  }
 }
