@@ -91,8 +91,10 @@ class TimeToLiveSpec
 
         def numbersWithinTag: List[Long] =
           cql(s"SELECT tag_pid_sequence_nr FROM $otherKeyspace.tag_views").map(_.getLong("tag_pid_sequence_nr"))
-        def savedProgress: List[Long]    =
-          cql(s"SELECT tag_pid_sequence_nr FROM $otherKeyspace.tag_write_progress").map(_.getLong("tag_pid_sequence_nr"))
+        def savedProgress: List[Long] =
+          cql(s"SELECT tag_pid_sequence_nr FROM $otherKeyspace.tag_write_progress").map(
+            _.getLong("tag_pid_sequence_nr")
+          )
 
         val entity = start(pid, in = other)
         persist(entity, tagged(1, 3, tag): _*)
@@ -116,10 +118,12 @@ class TimeToLiveSpec
       // At most 50 windows are allowed.
       withTimeToLive("time-to-live = 3d") { (other, otherKeyspace) =>
         val reason = "Failed to create journal keyspace and tables: .*default_time_to_live=259200.*72 windows"
-        EventFilter.warning(pattern = reason, occurrences = 1).intercept {
-          val queries = PersistenceQuery(other).readJournalFor[ScyllaReadJournal](ScyllaReadJournal.Identifier)
-          queries.initialize().failed.futureValue
-        }(other)
+        EventFilter
+          .warning(pattern = reason, occurrences = 1)
+          .intercept {
+            val queries = PersistenceQuery(other).readJournalFor[ScyllaReadJournal](ScyllaReadJournal.Identifier)
+            queries.initialize().failed.futureValue
+          }(other)
         cql("SELECT table_name FROM system_schema.tables WHERE keyspace_name = ?", otherKeyspace)
           .map(_.getString("table_name")) should (contain("messages") and not contain "tag_views")
       }

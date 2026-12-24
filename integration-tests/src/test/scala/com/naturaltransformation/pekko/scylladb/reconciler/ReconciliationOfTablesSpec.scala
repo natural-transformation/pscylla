@@ -17,8 +17,12 @@
 package com.naturaltransformation.pekko.scylladb.reconciler
 
 import scala.concurrent.duration._
+import scala.jdk.CollectionConverters._
 
-import com.naturaltransformation.pekko.scylladb.{ScyllaSpec, StoredRows}
+import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, BatchStatement, BatchType, SimpleStatement}
+import com.datastax.oss.driver.api.core.uuid.Uuids
+
+import com.naturaltransformation.pekko.scylladb.{ScyllaDb, ScyllaSpec, StoredRows}
 
 import org.apache.pekko.actor.{ActorIdentity, ActorRef, ActorSystem, Identify}
 import org.apache.pekko.stream.scaladsl.Sink
@@ -27,7 +31,11 @@ import org.apache.pekko.testkit.TestProbe
 /** The parts of the reconciliation that change whole tables. Partitions and pages are small, so that there are many. */
 class ReconciliationOfTablesSpec
     extends ScyllaSpec("""
-      pekko.persistence.scylladb.journal.target-partition-size = 5
+      pekko.persistence.scylladb.journal {
+        target-partition-size = 5
+        # Tombstones must not be collected during a test.
+        tombstone-gc-mode = timeout
+      }
       datastax-java-driver.profiles.pekko-persistence-scylladb-profile.basic.request.page-size = 4
     """)
     with StoredRows {
@@ -43,6 +51,24 @@ class ReconciliationOfTablesSpec
     withEntity(pid)(persist(_, tagged(1, 12, tags: _*): _*))
     tags.foreach(awaitTagProgress(pid, _, 12))
     pid
+  }
+
+  /** Deletes rows that don't exist, one by one. Every delete leaves a tombstone. */
+  private def writeTombstones(pid: String): Unit = {
+    val delete = ScyllaDb.session.prepare(
+      s"DELETE FROM $keyspace.messages WHERE persistence_id = ? AND partition_nr = 0 AND sequence_nr = ? AND timestamp = ?"
+    )
+    (1 to 25000).map(nr => delete.bind(pid, Long.box(nr), Uuids.timeBased())).grouped(500).foreach { group =>
+      ScyllaDb.session.execute(BatchStatement.newInstance(BatchType.UNLOGGED).addAll(group.asJava))
+    }
+  }
+
+  /** The number of rows in each page, when the persistence ids of all events are read. */
+  private def pageSizes: List[Int] = {
+    def sizes(page: AsyncResultSet): List[Int] =
+      page.remaining() :: (if (page.hasMorePages) sizes(page.fetchNextPage().toCompletableFuture.join()) else Nil)
+    val query = SimpleStatement.newInstance(s"SELECT DISTINCT persistence_id, partition_nr FROM $keyspace.messages")
+    sizes(ScyllaDb.session.executeAsync(query.setPageSize(4)).toCompletableFuture.join())
   }
 
   "truncateTagView" must {
@@ -76,7 +102,8 @@ class ReconciliationOfTablesSpec
 
       val withoutPersistenceIds = newSystem("pekko.persistence.scylladb.journal.support-all-persistence-ids = off")
       val unknown               =
-        try List.fill(9) {
+        try
+          List.fill(9) {
             val pid    = newPid()
             val entity = start(pid, in = withoutPersistenceIds)
             persist(entity, tagged(1, 12): _*)
@@ -90,6 +117,17 @@ class ReconciliationOfTablesSpec
       val all = persistenceIds
       all should contain allElementsOf (known :: unknown)
       all.distinct shouldBe all
+    }
+
+    "find those that come after many deleted events" in {
+      val pids = List.fill(20)(newEntity())
+      writeTombstones(pid = "deleted")
+      // ScyllaDB returns empty pages, although there are more rows after them. Or else this tests nothing.
+      pageSizes.dropWhile(_ > 0).exists(_ > 0) shouldBe true
+
+      cql(s"TRUNCATE $keyspace.all_persistence_ids")
+      reconciliation.rebuildAllPersistenceIds().futureValue
+      persistenceIds should contain allElementsOf pids
     }
   }
 

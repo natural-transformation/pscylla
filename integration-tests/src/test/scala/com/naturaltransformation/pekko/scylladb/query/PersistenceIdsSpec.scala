@@ -25,13 +25,12 @@ import org.apache.pekko.stream.testkit.TestSubscriber
 import org.apache.pekko.stream.testkit.scaladsl.TestSink
 
 /** Queries of all persistence ids. The pages are small, so that there are always several. */
-class PersistenceIdsSpec
-    extends ScyllaSpec("""
+class PersistenceIdsSpec extends ScyllaSpec("""
       pekko.persistence.scylladb.query.refresh-interval = 300ms
       datastax-java-driver.profiles.pekko-persistence-scylladb-profile.basic.request.page-size = 5
     """) {
 
-  /** The tests can't delete each other's persistence ids, so they look only at those with a prefix of their own. */
+  /** The queries return what the other tests have written too. So the tests look only at those with their own prefix. */
   private def newPrefix(): String = s"${newPid()}-"
 
   private def write(pids: String*): Unit = pids.foreach { pid =>
@@ -90,12 +89,13 @@ class PersistenceIdsSpec
     }
 
     "wait for the first one when there are none" in {
-      val prefix = newPrefix()
-      val probe  = live(prefix)
+      cql(s"TRUNCATE $keyspace.all_persistence_ids")
+      val probe = queries.persistenceIds().runWith(TestSink[String]())
       probe.request(10)
       probe.expectNoMessage(300.millis)
-      write(s"${prefix}1")
-      probe.expectNext(s"${prefix}1")
+      val pid = newPid()
+      write(pid)
+      probe.expectNext(pid)
       probe.cancel()
     }
 
@@ -104,11 +104,12 @@ class PersistenceIdsSpec
       val pids   = (1 to 7).map(n => s"$prefix$n")
       write(pids: _*)
 
-      val probe  = live(prefix)
-      val first  = { probe.request(2); probe.expectNextN(2) }
+      val probe = live(prefix)
+      probe.request(2)
+      val first = probe.expectNextN(2)
       probe.expectNoMessage(300.millis)
-      val others = { probe.request(100); probe.expectNextN(5) }
-      (first ++ others) should contain theSameElementsAs pids
+      probe.request(100)
+      (first ++ probe.expectNextN(5)) should contain theSameElementsAs pids
       probe.cancel()
     }
   }

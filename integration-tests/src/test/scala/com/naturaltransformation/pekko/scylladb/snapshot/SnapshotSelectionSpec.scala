@@ -41,7 +41,10 @@ class SnapshotSelectionSpec extends ScyllaSpec with SnapshotRows with ScalaCheck
 
   /** Bounds that are equal to a value, or just next to it. Often there is no bound. */
   private def bound(values: Iterable[Long], none: Long): Gen[Long] =
-    Gen.frequency(1 -> Gen.const(none), 2 -> Gen.oneOf(values.toList.flatMap(value => List(value - 1, value, value + 1))))
+    Gen.frequency(
+      1 -> Gen.const(none),
+      2 -> Gen.oneOf(values.toList.flatMap(value => List(value - 1, value, value + 1)))
+    )
 
   private val anyCriteria: Gen[SnapshotSelectionCriteria] =
     for {
@@ -80,7 +83,7 @@ class SnapshotSelectionSpec extends ScyllaSpec with SnapshotRows with ScalaCheck
       val pid = writeSnapshots()
       recover(pid, Recovery(toSequenceNr = 39)).events shouldBe List("state-30")
       recover(pid, Recovery(SnapshotSelectionCriteria(maxTimestamp = 250), toSequenceNr = 39)).events shouldBe
-      List("state-20")
+        List("state-20")
     }
   }
 

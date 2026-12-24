@@ -38,7 +38,10 @@ trait StoredRows { this: ScyllaSpec =>
   /** All rows of a persistence id, by table. Tables without such rows are left out. */
   def stored(pid: String): Map[String, List[String]] =
     tables.map { case (name, table) =>
-      name -> cql(s"SELECT * FROM $table").filter(_.getString("persistence_id") == pid).map(_.getFormattedContents).sorted
+      name -> cql(s"SELECT * FROM $table")
+        .filter(_.getString("persistence_id") == pid)
+        .map(_.getFormattedContents)
+        .sorted
     }.filter { case (_, rows) => rows.nonEmpty }
 
   /** The sequence numbers of the rows in the messages table, in order. */
@@ -67,7 +70,8 @@ trait StoredRows { this: ScyllaSpec =>
 
   /** Marks what must not be used any more. None if nothing has been deleted. */
   def deletedTo(pid: String): Option[Long] =
-    cql(s"SELECT deleted_to FROM $keyspace.metadata WHERE persistence_id = ?", pid).headOption.map(_.getLong("deleted_to"))
+    cql(s"SELECT deleted_to FROM $keyspace.metadata WHERE persistence_id = ?", pid).headOption
+      .map(_.getLong("deleted_to"))
 
   /** The cleanup tool with the configured settings and some others. It is not a dry run, unless you want one. */
   def newCleanup(overrides: String = "", in: ActorSystem = system): Cleanup = {

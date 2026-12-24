@@ -103,6 +103,14 @@ class CleanupEventsSpec
       }
     }
 
+    "do that also when there are new events since then" in {
+      val pid = newEntity(events = 35)
+      cql(s"INSERT INTO $keyspace.metadata (persistence_id, deleted_to) VALUES (?, ?)", pid, 35L)
+      withEntity(pid)(persist(_, tagged(36, 40): _*))
+      cleanup.deleteAllEvents(pid, neverUsePersistenceIdAgain = true).futureValue
+      storedSequenceNrs(pid) shouldBe Nil
+    }
+
     "accept a persistence id that doesn't exist" in {
       val pid = newPid()
       cleanup.deleteAllEvents(pid, neverUsePersistenceIdAgain = false).futureValue

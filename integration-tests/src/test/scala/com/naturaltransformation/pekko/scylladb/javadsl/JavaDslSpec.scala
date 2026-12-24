@@ -193,8 +193,8 @@ class JavaDslSpec extends ScyllaSpec with StoredRows with SnapshotRows {
     "be the same as in Scala" in {
       val schema = new ScyllaSchema(system)
       SchemaInJava.allStatements(system).asScala shouldBe
-      ((schema.createJournalKeyspaceStatement +: schema.createJournalTablesStatements) ++
-      (schema.createSnapshotKeyspaceStatement +: schema.createSnapshotTablesStatements))
+        ((schema.createJournalKeyspaceStatement +: schema.createJournalTablesStatements) ++
+          (schema.createSnapshotKeyspaceStatement +: schema.createSnapshotTablesStatements))
     }
   }
 }

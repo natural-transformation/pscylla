@@ -44,9 +44,11 @@ class HealthCheckSpec extends ScyllaSpec("pekko.persistence.scylladb.healthcheck
   /** Expects that the health check fails with other settings, and that it logs this reason. */
   private def expectFailure(overrides: String, reason: String): Unit =
     withSystem(overrides) { other =>
-      EventFilter.warning(pattern = s"Failed to execute health check due to: .*$reason", occurrences = 1).intercept {
-        new ScyllaHealthCheck(other)().futureValue shouldBe false
-      }(other)
+      EventFilter
+        .warning(pattern = s"Failed to execute health check due to: .*$reason", occurrences = 1)
+        .intercept {
+          new ScyllaHealthCheck(other)().futureValue shouldBe false
+        }(other)
     }
 
   /** The events are not in order. That can't happen, so the tag writer throws an exception. */
@@ -57,7 +59,7 @@ class HealthCheckSpec extends ScyllaSpec("pekko.persistence.scylladb.healthcheck
       Serialized("p", sequenceNr, data, Set("tag"), "", "writer", None, uuid, TimeBucket(uuid, Hour))
     }
     in.actorSelection("/system/pekko.persistence.scylladb.journal/tagWriters") !
-    TagWriters.WriteEvents(List(event(2), event(1)), checkActor = false)
+      TagWriters.WriteEvents(List(event(2), event(1)), checkActor = false)
   }
 
   "The health check" must {
@@ -103,9 +105,11 @@ class HealthCheckSpec extends ScyllaSpec("pekko.persistence.scylladb.healthcheck
         persist(start(newPid(), in = other), "a")
         healthCheck().futureValue shouldBe true
 
-        EventFilter.error(pattern = "requires an ActorSystem restart", occurrences = 1).intercept {
-          crashTagWriter(other)
-        }(other)
+        EventFilter
+          .error(pattern = "requires an ActorSystem restart", occurrences = 1)
+          .intercept {
+            crashTagWriter(other)
+          }(other)
         eventually(healthCheck().futureValue shouldBe false)
         // Every health check of the actor system knows it.
         new ScyllaHealthCheck(other)().futureValue shouldBe false

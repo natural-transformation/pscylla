@@ -117,6 +117,12 @@ class ReconciliationSpec extends ScyllaSpec(ReconciliationSpec.config) with Stor
       reconciliation.deleteTagViewForPersistenceIds(Set(newPid()), newTag()).futureValue
       reconciliation.deleteTagViewForPersistenceIds(Set.empty, newTag()).futureValue
     }
+
+    "accept many persistence ids at once" in {
+      // The driver refuses more than 1024 requests at the same time on a connection.
+      val pids = (1 to 5000).map(n => s"unknown-$n").toSet
+      reconciliation.deleteTagViewForPersistenceIds(pids, newTag()).futureValue
+    }
   }
 
   "rebuildTagViewForPersistenceIds" must {

@@ -82,7 +82,7 @@ class CleanupFailureSpec
         val cleanup = newCleanup(in = withoutDeletes)
         cleanup.deleteEventsTo(pid, 1).failed.futureValue shouldBe an[IllegalArgumentException]
         cleanup.deleteAll(pid, neverUsePersistenceIdAgain = true).failed.futureValue shouldBe
-        an[IllegalArgumentException]
+          an[IllegalArgumentException]
       } finally shutdown(withoutDeletes)
       stored(pid) shouldBe before
     }

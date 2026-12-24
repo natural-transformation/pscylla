@@ -33,11 +33,13 @@ class CleanupTaggedEventsSpec
       takeSnapshot(entity)
       persist(entity, tagged(4, 5, tag2): _*)
     }
+    awaitTagProgress(pid, tag1, 3)
+    awaitTagProgress(pid, tag2, 5)
     awaitScanning(pid, 5)
     pid
   }
 
-  /** Waits until the journal has written everything, also what it writes later than the events. */
+  /** The journal writes this row last. It must not come after a delete here. */
   private def awaitScanning(pid: String, sequenceNr: Long): Unit =
     eventually(stored(pid).getOrElse("tag_scanning", Nil).mkString should include(s"sequence_nr:$sequenceNr"))
 

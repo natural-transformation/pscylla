@@ -42,7 +42,9 @@ class TimeUuidsOrderSpec extends AnyWordSpec with Matchers with BeforeAndAfterAl
 
   override protected def beforeAll(): Unit = {
     super.beforeAll()
-    session.execute(s"CREATE KEYSPACE $keyspace WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': 1}")
+    session.execute(
+      s"CREATE KEYSPACE $keyspace WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': 1}"
+    )
     session.execute(s"CREATE TABLE $keyspace.uuids (test text, id timeuuid, PRIMARY KEY (test, id))")
   }
 
@@ -89,7 +91,8 @@ class TimeUuidsOrderSpec extends AnyWordSpec with Matchers with BeforeAndAfterAl
     "be the order of the server for uuids with different times" in {
       val random = new Random(2)
       // A difference in each of the three parts of the time, and small differences.
-      val times = List(now, now + 1, now - 1, now + (1L << 31), now + (1L << 32), now + (1L << 47), now + (1L << 48), 0L)
+      val times =
+        List(now, now + 1, now - 1, now + (1L << 31), now + (1L << 32), now + (1L << 47), now + (1L << 48), 0L)
       val uuids = List.fill(2000)(uuid(times(random.nextInt(times.size)), otherBytes(random))).distinct
       sortedByServer("different times", uuids) shouldBe uuids.sorted(TimeUuids.ordering)
     }

@@ -50,7 +50,7 @@ class ScyllaSchemaSpec extends ScyllaSpec(ScyllaSchemaSpec.config) with StoredRo
     val schema     = new ScyllaSchema(system)
     val session    = PersistenceQuery(system).readJournalFor[ScyllaReadJournal](ScyllaReadJournal.Identifier).session
     val statements = (schema.createJournalKeyspaceStatement +: schema.createJournalTablesStatements) ++
-    (schema.createSnapshotKeyspaceStatement +: schema.createSnapshotTablesStatements)
+      (schema.createSnapshotKeyspaceStatement +: schema.createSnapshotTablesStatements)
     statements.foreach(session.executeDDL(_).futureValue)
   }
 
