@@ -21,7 +21,6 @@ import java.time.{LocalDateTime, ZoneOffset}
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 
-import scala.concurrent.Future
 import scala.concurrent.duration._
 import scala.jdk.CollectionConverters._
 import scala.reflect.ClassTag
@@ -33,10 +32,10 @@ import com.typesafe.config.{Config, ConfigFactory}
 import com.naturaltransformation.pekko.scylladb.query.scaladsl.ScyllaReadJournal
 import com.naturaltransformation.pekko.scylladb.{TestConfig, TestEntity}
 
-import org.apache.pekko.Done
 import org.apache.pekko.actor.{ActorRef, ActorSystem, PoisonPill}
 import org.apache.pekko.persistence.query.{EventEnvelope, NoOffset, PersistenceQuery}
-import org.apache.pekko.stream.scaladsl.Sink
+import org.apache.pekko.stream.KillSwitches
+import org.apache.pekko.stream.scaladsl.{Keep, Sink}
 import org.apache.pekko.testkit.{TestKit, TestProbe}
 
 import org.scalatest.concurrent.{Eventually, ScalaFutures}
@@ -205,11 +204,20 @@ abstract class ClusterFixture
   protected def currentEventsOfTag(tag: String): Seq[Any] =
     queries.currentEventsByTag(tag, NoOffset).map(_.event).runWith(Sink.seq).futureValue
 
-  /** A query that goes on all the time, and what it has found until now. */
+  /** A query that goes on until it is stopped, and what it has found. */
   protected final class LiveQuery(tag: String) {
-    private val found         = new ConcurrentLinkedQueue[EventEnvelope]
-    val stopped: Future[Done] = queries.eventsByTag(tag, NoOffset).runForeach(envelope => found.add(envelope))
+    private val found             = new ConcurrentLinkedQueue[EventEnvelope]
+    private val (switch, stopped) = queries
+      .eventsByTag(tag, NoOffset)
+      .viaMat(KillSwitches.single)(Keep.right)
+      .toMat(Sink.foreach(envelope => found.add(envelope)))(Keep.both)
+      .run()
 
     def eventsOf(pid: String): List[Any] = found.asScala.toList.filter(_.persistenceId == pid).map(_.event)
+
+    /** Whether it still looks for events. It stops when it fails. */
+    def isRunning: Boolean = !stopped.isCompleted
+
+    def stop(): Unit = switch.shutdown()
   }
 }

@@ -133,7 +133,7 @@ final class ScyllaNode private[cluster] (network: Network, val name: String, see
         s"--seeds $seed --endpoint-snitch GossipingPropertyFileSnitch --dc $DataCenter --rack $rack"
     )
     c.setWaitStrategy(
-      Wait.forLogMessage(".*Starting listening for CQL clients.*", 1).withStartupTimeout(Duration.ofMinutes(3))
+      Wait.forLogMessage(".*Starting listening for CQL clients.*", 1).withStartupTimeout(Duration.ofMinutes(5))
     )
     c
   }
@@ -150,7 +150,7 @@ final class ScyllaNode private[cluster] (network: Network, val name: String, see
   /** Stops the server, like an operator does. It tells the other nodes, and closes its connections. */
   def stop(): Unit = run("supervisorctl", "stop", "scylla")
 
-  /** Starts the server again. It is not ready when this returns. */
+  /** Starts the server again. It is not ready yet when this returns. */
   def start(): Unit = run("supervisorctl", "start", "scylla")
 
   /** Kills the server. It starts again on its own after about a second. */

@@ -74,7 +74,8 @@ class ClusterSpec extends ClusterFixture {
 
     entities.foreach(checkEvents(_, live))
     currentEventsOfTag(tag) should have size entities.map(entity => live.eventsOf(entity.pid).size).sum
-    live.stopped.isCompleted shouldBe false
+    live.isRunning shouldBe true // it must not have failed
+    live.stop()
     entities
   }
 
