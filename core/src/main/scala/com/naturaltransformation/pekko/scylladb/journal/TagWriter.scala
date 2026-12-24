@@ -192,7 +192,7 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
       )
       sender() ! ResetPersistenceIdComplete
 
-    case ReceiveTimeout =>
+    case _: ReceiveTimeout =>
       if (buffer.isEmpty && tagPidSequenceNrs.isEmpty) parent ! PassivateTagWriter(tag)
 
     case StopTagWriter =>
@@ -265,7 +265,7 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
       )
       sender() ! ResetPersistenceIdComplete
 
-    case ReceiveTimeout =>
+    case _: ReceiveTimeout =>
     // not idle
 
     case StopTagWriter =>
