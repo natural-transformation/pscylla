@@ -51,8 +51,10 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
     first: Long,
     mustExist: Boolean = true,
     from: UUID = at(0),
-    deadline: Deadline = later
-  ): MissingEventsSearch = MissingEventsSearch.before(event, first, mustExist, from, Minute, deadline)
+    requiredDeadline: Deadline = later,
+    optionalDeadline: Deadline = later
+  ): MissingEventsSearch =
+    MissingEventsSearch.before(event, first, mustExist, from, Minute, requiredDeadline, optionalDeadline)
 
   private def delayed(
     last: Map[PersistenceId, TagPosition],
@@ -170,7 +172,7 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
       next.optional shouldBe Map("p" -> Set(1L), "q" -> Set(1L, 2L))
     }
 
-    "not be there at all when the first one has been found" in {
+    "all be required when the first one has been found" in {
       val next = search.lookAt(event("p", 1, seconds = 20)).afterBothBuckets
       next.required shouldBe Map("p" -> Set(2L, 3L, 4L, 5L))
       next.optional shouldBe empty
@@ -180,32 +182,43 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
   "The outcome of a search" must {
 
     "be a failure when a required event has not been found in time" in {
-      val search = before(event("p", 3, seconds = 30), first = 2, deadline = overdue)
+      val search = before(event("p", 3, seconds = 30), first = 2, requiredDeadline = overdue)
       search.outcome shouldBe Some(Failed)
       search.lookAt(event("p", 2, seconds = 20)).outcome shouldBe Some(Finished)
     }
 
     "be fine when an optional event has not been found in time" in {
-      val search = before(event("p", 3, seconds = 30), first = 1, mustExist = false, deadline = overdue)
+      val search = before(event("p", 3, seconds = 30), first = 1, mustExist = false, optionalDeadline = overdue)
       search.outcome shouldBe Some(Finished)
       numbersOf(search.result) shouldBe List("p" -> 3)
     }
 
     "depend on the deadline of the required events as long as there are any" in {
-      val required = later
-      val optional = overdue
-      val search = delayed(
-        last = Map("p" -> TagPosition(3, at(30))),
-        allMustExist = false,
-        requiredDeadline = required,
-        optionalDeadline = optional
-      )
+      val (required, optional) = (later, overdue)
+      val last                 = Map("p" -> TagPosition(3, at(30)))
+      val search =
+        delayed(last, allMustExist = false, requiredDeadline = required, optionalDeadline = optional)
       search.outcome shouldBe None
       search.deadline shouldBe required
 
       val found = search.lookAt(event("p", 3, seconds = 30))
       found.deadline shouldBe optional
       found.outcome shouldBe Some(Finished)
+    }
+
+    "depend on that deadline too when events turn out to be required" in {
+      val (required, optional) = (later, overdue)
+      val search = before(
+        event("p", 4, seconds = 30),
+        first = 1,
+        mustExist = false,
+        requiredDeadline = required,
+        optionalDeadline = optional
+      )
+      val next = search.lookAt(event("p", 2, seconds = 10)).afterBothBuckets
+      next.outcome shouldBe None
+      next.deadline shouldBe required
+      next.lookAt(event("p", 3, seconds = 20)).outcome shouldBe Some(Finished)
     }
   }
 

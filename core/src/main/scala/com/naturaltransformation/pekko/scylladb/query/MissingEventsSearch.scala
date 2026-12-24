@@ -126,7 +126,8 @@ private[scylladb] object MissingEventsSearch {
     mustExist: Boolean,
     from: UUID,
     bucketSize: BucketSize,
-    deadline: Deadline
+    requiredDeadline: Deadline,
+    optionalDeadline: Deadline
   ): MissingEventsSearch = {
     val numbers = Map(event.persistenceId -> (first until event.tagPidSequenceNr).toSet)
     MissingEventsSearch(
@@ -138,8 +139,8 @@ private[scylladb] object MissingEventsSearch {
       optional = if (mustExist) Map.empty else numbers,
       Map(event.persistenceId -> TagPosition(event.tagPidSequenceNr, event.offset)),
       continueFrom = event.offset,
-      deadline,
-      deadline
+      requiredDeadline,
+      optionalDeadline
     )
   }
 
