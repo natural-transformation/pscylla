@@ -103,8 +103,9 @@ class EventsByTagMissingEventsSpec extends EventsByTagFixture("EventsByTagMissin
     "fail when a missing event is not found in time" in {
       val views = newTable()
       views.add(event("p", 1, at(1)), event("q", 1, at(2)), event("p", 4, at(4)), event("p", 6, at(6)))
+      // The query starts ten time buckets ago, so the eighth query is the first one for this bucket. Number 2 is found.
+      views.afterQuery(8)(views.add(event("p", 2, at(3))))
       val events = probe(query(views, "events-by-tag.gap-timeout = 300ms")).expectNext("p" -> 1L, "q" -> 1L)
-      views.add(event("p", 2, at(3)))
       events.expectError() match {
         case failure: MissingTaggedEventException =>
           failure.tag shouldBe tag

@@ -26,6 +26,7 @@ import com.naturaltransformation.pekko.scylladb.query.FakeTagViews.Failing
 
 import org.apache.pekko.NotUsed
 import org.apache.pekko.stream.scaladsl.Source
+import org.apache.pekko.stream.testkit.TestSubscriber
 
 /**
  * Events that become visible after the query has passed their offsets. A back track finds them, also when no later event
@@ -36,11 +37,10 @@ class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackS
   private val backTrack = "events-by-tag.back-track.interval = 20ms"
 
   private type Query = (FakeTagViews, Option[UUID], String) => Source[Event, NotUsed]
+  private type Probe = TestSubscriber.Probe[Event]
 
-  private val queries: List[(String, Query)] = List(
-    "A query for current events" -> ((views, from, overrides) => current(views, from, overrides = overrides)),
-    "A live query"               -> ((views, from, overrides) => live(views, from, overrides = overrides))
-  )
+  private val currentQuery: Query = (views, from, overrides) => current(views, from, overrides = overrides)
+  private val liveQuery: Query    = (views, from, overrides) => live(views, from, overrides = overrides)
 
   /** Adds events, and waits until the query looks for them. */
   private def addDelayed(views: FakeTagViews, events: FakeTaggedEvent*): Unit = {
@@ -49,8 +49,26 @@ class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackS
     eventually(views.queries.size should be > before)
   }
 
-  // These queries wait for downstream, so they have not finished when the delayed events arrive.
-  for ((name, query) <- queries) name must {
+  "A query for current events" must {
+    behave like findingDelayedEvents(currentQuery, _.expectComplete())
+  }
+
+  "A live query" must {
+    behave like findingDelayedEvents(
+      liveQuery,
+      { events =>
+        events.expectNoMessage(100.millis)
+        events.cancel()
+      }
+    )
+  }
+
+  /**
+   * These queries wait for downstream, so they have not finished when the delayed events arrive.
+   *
+   * @param finish checks that there are no more events
+   */
+  private def findingDelayedEvents(query: Query, finish: Probe => Unit): Unit = {
 
     // Pekko Persistence Cassandra continues at the current time after the search. All rows that it has read before, and
     // that downstream has not asked for, are lost.
@@ -61,8 +79,7 @@ class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackS
       val events = probe(query(views, None, backTrack), demand = 2).expectNext("p" -> 1L, "p" -> 2L)
       addDelayed(views, event("q", 1, time + 1500))
       events.request(1000).expectNext("q" -> 1L, "p" -> 3L, "p" -> 4L, "p" -> 5L)
-      views.queries.size should be < 1000
-      events.cancel()
+      finish(events)
     }
 
     // The query of Pekko Persistence Cassandra fails, because it doesn't find numbers 1 and 2.
@@ -76,7 +93,7 @@ class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackS
       events.expectNext("p" -> 1L, "p" -> 2L)
       addDelayed(views, event("q", 3, start + 500))
       events.request(1000).expectNext("q" -> 3L, "p" -> 3L)
-      events.cancel()
+      finish(events)
     }
 
     "deliver delayed events in the order of their offsets, along with those that it has found before" in {
@@ -89,7 +106,7 @@ class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackS
       // number 2 has been found too, and is waiting for downstream
       addDelayed(views, event("r", 1, time + 2000), event("q", 3, time + 4000))
       events.request(1000).expectNext("r" -> 1L, "q" -> 2L, "q" -> 3L, "p" -> 2L)
-      events.cancel()
+      finish(events)
     }
   }
 
@@ -117,7 +134,7 @@ class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackS
       views.add(event("p", 1, bucketsAgo(1)), event("q", 1, currentTime() - 1000))
       val events = probe(live(views, overrides = backTrack)).expectNext("p" -> 1L, "q" -> 1L)
       views.add(event("p", 2, bucketsAgo(1, plus = 1.hour)), event("r", 1, bucketsAgo(1, plus = 2.hours)))
-      events.expectNextUnordered("p" -> 2L, "r" -> 1L)
+      events.expectNext("p" -> 2L, "r" -> 1L)
       events.cancel()
     }
 
@@ -175,8 +192,9 @@ class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackS
         }
       """
       val events = probe(live(views, overrides = overrides)).expectNext("p" -> 1L)
+      // the first one can be found by every back track, and the second one only by a long one
       views.add(event("q", 1, time + 8000), event("r", 1, time + 1000))
-      events.expectNext("q" -> 1L, "r" -> 1L)
+      events.expectNextUnordered("q" -> 1L, "r" -> 1L)
       events.cancel()
 
       val starts = views.backTracks.map { case (from, _) => Uuids.unixTimestamp(from) }

@@ -71,8 +71,9 @@ class EventsByTagNewPersistenceIdSpec
       val views = newTable()
       val start = currentTime() - 10000
       views.add(event("q", 1, start - 1000), event("q", 4, start + 4000))
-      views.afterQuery(2)(views.add(event("q", 3, start + 3000)))
-      val overrides = scanFor(300.millis)
+      // not visible yet when the query sees number 4
+      views.afterQuery(1)(views.add(event("q", 3, start + 3000)))
+      val overrides = scanFor(100.millis)
       // Number 2 is not found. It is before the offset, like number 1.
       all(current(views, from = Some(Uuids.startOf(start)), overrides = overrides)) shouldBe List("q" -> 3, "q" -> 4)
       views.queries.map(query => Uuids.unixTimestamp(query.from)).min shouldBe start

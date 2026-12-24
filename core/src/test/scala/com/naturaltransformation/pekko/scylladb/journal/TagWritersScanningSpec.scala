@@ -167,7 +167,8 @@ class TagWritersScanningSpec extends TagWriterFixture {
       writeTagged("p1", 1)
       expectWritten()
       expectLog("Tag progress write has failed")
-      awaitHandled(tagWriters)
+      // this also gives the message about the failure time to arrive
+      nextTick()
 
       write("p1", 2)
       write("p2", 1)
