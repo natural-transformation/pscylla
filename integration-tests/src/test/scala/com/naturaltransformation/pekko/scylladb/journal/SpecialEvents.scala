@@ -17,14 +17,14 @@
 package com.naturaltransformation.pekko.scylladb.journal
 
 import java.nio.charset.StandardCharsets.UTF_8
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ConcurrentLinkedQueue
 
 import scala.concurrent.duration._
 import scala.concurrent.{ExecutionContext, Future, Promise}
 
 import org.apache.pekko.actor.ExtendedActorSystem
 import org.apache.pekko.pattern.after
-import org.apache.pekko.serialization.{AsyncSerializerWithStringManifest, Serialization, SerializerWithStringManifest}
+import org.apache.pekko.serialization.{AsyncSerializer, Serialization, SerializerWithStringManifest}
 
 /** Events with serializers that do something special. */
 object SpecialEvents {
@@ -89,8 +89,16 @@ object VersionedSerializer {
   val CurrentManifest = "v2"
 }
 
+/** An asynchronous serializer that must not be called in any other way, because that would block a thread. */
+abstract class OnlyAsyncSerializer extends SerializerWithStringManifest with AsyncSerializer {
+  final override def toBinary(o: AnyRef): Array[Byte] = throw new UnsupportedOperationException("not asynchronous")
+
+  final override def fromBinary(bytes: Array[Byte], manifest: String): AnyRef =
+    throw new UnsupportedOperationException("not asynchronous")
+}
+
 /** Waits with every event that it writes until the test allows it. When it reads events, some take longer than others. */
-class ManualSerializer(system: ExtendedActorSystem) extends AsyncSerializerWithStringManifest(system) {
+class ManualSerializer(system: ExtendedActorSystem) extends OnlyAsyncSerializer {
   import SpecialEvents.Async
   import system.dispatcher
 
@@ -104,7 +112,7 @@ class ManualSerializer(system: ExtendedActorSystem) extends AsyncSerializerWithS
     o match {
       case Async(nr) =>
         val permission = Promise[Unit]()
-        ManualSerializer.waiting.put(permission)
+        ManualSerializer.waiting.add(permission)
         permission.future.map(_ => nr.toString.getBytes(UTF_8))
       case other => throw new IllegalArgumentException(s"Unexpected $other")
     }
@@ -121,10 +129,10 @@ class ManualSerializer(system: ExtendedActorSystem) extends AsyncSerializerWithS
 object ManualSerializer {
 
   /** An event is written when its promise is completed. */
-  val waiting = new LinkedBlockingQueue[Promise[Unit]]
+  val waiting = new ConcurrentLinkedQueue[Promise[Unit]]
 }
 
-class BrokenSerializer(system: ExtendedActorSystem) extends AsyncSerializerWithStringManifest(system) {
+class BrokenSerializer(system: ExtendedActorSystem) extends OnlyAsyncSerializer {
   import SpecialEvents._
 
   private implicit val ec: ExecutionContext = system.dispatcher

@@ -20,6 +20,7 @@ import java.io.NotSerializableException
 import java.nio.charset.StandardCharsets.UTF_8
 
 import scala.concurrent.duration._
+import scala.jdk.CollectionConverters._
 
 import com.naturaltransformation.pekko.scylladb.TestEntity
 import com.naturaltransformation.pekko.scylladb.TestEntity.State
@@ -70,10 +71,9 @@ class SerializationSpec extends JournalSuite(s"""
       val async  = (1 to count).map(Async(_))
       val entity = start(pid)
       entity ! TestEntity.PersistAsync(async)
-      // The serializer gets all of them, although it has not finished a single one. So no thread waits for it.
-      val waiting = Vector.fill(count)(ManualSerializer.waiting.poll(30, SECONDS))
-      all(waiting) should not be null
-      waiting.reverse.foreach(_.success(()))
+      // The serializer gets all of them, although it has not finished a single one.
+      eventually(ManualSerializer.waiting should have size count.toLong)
+      ManualSerializer.waiting.asScala.toVector.reverse.foreach(_.success(()))
       expectMsg(TestEntity.Persisted)
       stop(entity)
 

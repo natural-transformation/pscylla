@@ -29,7 +29,7 @@ import org.apache.pekko.testkit.TestProbe
  * All events of a `persistAll` are written to one partition, because only then the write is atomic. It is the partition
  * of the last event. Replays look for an event in its own partition and in the next one, so a write can't span three.
  */
-class AtomicWriteSpec extends JournalSuite("""
+class AtomicWriteSpec extends JournalSuite(JournalSuite.withoutTags + """
       pekko.persistence.scylladb.journal {
         target-partition-size = 3
         max-message-batch-size = 2

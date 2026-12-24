@@ -77,8 +77,9 @@ object JournalHistorySpec {
 }
 
 /** Compares the journal with a simple model, for random histories of a persistent actor. */
-abstract class JournalHistory(partitionSize: Int)
+abstract class JournalHistory(partitionSize: Int, overrides: String = "")
     extends JournalSuite(s"""
+      $overrides
       pekko.persistence.scylladb.journal {
         target-partition-size = $partitionSize
         max-message-batch-size = 4
@@ -151,4 +152,4 @@ abstract class JournalHistory(partitionSize: Int)
 class JournalHistorySpec extends JournalHistory(partitionSize = 4)
 
 /** Every event has a partition of its own, unless it is part of an atomic write with two events. */
-class JournalHistorySinglePartitionsSpec extends JournalHistory(partitionSize = 1)
+class JournalHistorySinglePartitionsSpec extends JournalHistory(partitionSize = 1, JournalSuite.withoutTags)

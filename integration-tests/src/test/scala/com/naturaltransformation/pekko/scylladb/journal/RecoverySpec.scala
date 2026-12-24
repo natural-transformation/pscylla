@@ -16,6 +16,8 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
+import scala.concurrent.duration._
+
 import com.naturaltransformation.pekko.scylladb.TestEntity.State
 
 import org.apache.pekko.persistence.{Recovery, SnapshotSelectionCriteria}
@@ -66,6 +68,26 @@ class RecoverySpec extends JournalSuite("""
 
       recover(pid) shouldBe allReplayed(60)
       currentEvents(pid) shouldBe events(1 to 60)
+    }
+
+    "replay the events that another node has persisted" in {
+      val otherNode = newSystem()
+      try {
+        val pid  = persisted(7)
+        val away = start(pid, in = otherNode)
+        stateOf(away) shouldBe allReplayed(7)
+        persist(away, events(8 to 12): _*)
+        stop(away)
+        recover(pid) shouldBe allReplayed(12)
+      } finally shutdown(otherNode, 30.seconds)
+    }
+
+    "replay events that are empty" in {
+      val pid    = newPid()
+      val entity = start(pid)
+      persist(entity, "", event(2), "")
+      stop(entity)
+      recover(pid) shouldBe State(List("", event(2), ""), replayed = 3, lastSequenceNr = 3)
     }
 
     "find nothing for a new persistence id" in {

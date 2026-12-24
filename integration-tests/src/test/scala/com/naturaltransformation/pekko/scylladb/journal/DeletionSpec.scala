@@ -172,7 +172,7 @@ class DeletionSpec extends Deletion("""
   }
 }
 
-class ConcurrentDeletesSpec extends Deletion("""
+class ConcurrentDeletesSpec extends Deletion(JournalSuite.withoutTags + """
       pekko.persistence.scylladb.journal {
         max-concurrent-deletes = 2
         # A delete works on every partition. With many of them it takes long enough to send the next deletes.
@@ -214,7 +214,8 @@ class ConcurrentDeletesSpec extends Deletion("""
   }
 }
 
-class DeletesNotSupportedSpec extends Deletion("pekko.persistence.scylladb.journal.support-deletes = off") {
+class DeletesNotSupportedSpec
+    extends Deletion(JournalSuite.withoutTags + "pekko.persistence.scylladb.journal.support-deletes = off") {
 
   "Deleting events with support-deletes = off" must {
 

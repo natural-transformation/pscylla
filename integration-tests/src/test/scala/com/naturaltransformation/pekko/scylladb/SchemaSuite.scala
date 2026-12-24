@@ -21,7 +21,7 @@ import scala.concurrent.duration._
 
 import com.typesafe.config.ConfigFactory
 
-import com.naturaltransformation.pekko.scylladb.journal.ObservedEntity
+import com.naturaltransformation.pekko.scylladb.journal.{JournalSuite, ObservedEntity}
 
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.persistence.SaveSnapshotSuccess
@@ -31,7 +31,7 @@ import org.apache.pekko.testkit.TestProbe
 import org.scalatest.time.{Seconds, Span}
 
 /** Base class of the suites about creating keyspaces and tables. */
-abstract class SchemaSuite extends ScyllaSpec {
+abstract class SchemaSuite extends JournalSuite {
 
   /** Leaves out the tables of optional features. A busy server needs long to create a table. */
   val fewTables: String = """

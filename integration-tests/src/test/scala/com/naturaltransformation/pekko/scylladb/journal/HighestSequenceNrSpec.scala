@@ -24,7 +24,9 @@ import org.apache.pekko.persistence.DeleteMessagesSuccess
  * been deleted.
  */
 abstract class HighestSequenceNr(partitionSize: Int)
-    extends JournalSuite(s"pekko.persistence.scylladb.journal.target-partition-size = $partitionSize") {
+    extends JournalSuite(
+      JournalSuite.withoutTags + s"pekko.persistence.scylladb.journal.target-partition-size = $partitionSize"
+    ) {
 
   /** So many events cross a boundary in any case. When they start a partition, it is left empty. */
   private val crossing = partitionSize + 1

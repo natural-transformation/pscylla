@@ -51,7 +51,7 @@ abstract class LongRecovery(overrides: String) extends JournalSuite(overrides) {
     "replay large events, which are written in one batch" in {
       val pid = newPid()
       // 100 events are the default batch size. That is 3 MB in one batch.
-      val large  = (1 to 150).map(nr => s"$nr-" + "x" * 30000)
+      val large  = (1 to 150).map(nr => s"$nr-" + "x" * 30000) :+ "y" * 3000000
       val entity = start(pid)
       persistAsync(entity, large)
       stop(entity)
@@ -65,7 +65,7 @@ abstract class LongRecovery(overrides: String) extends JournalSuite(overrides) {
 class LongRecoverySpec extends LongRecovery("")
 
 /** With many partitions, small batches, and events that are deserialized in parallel. */
-class LongRecoverySmallPartitionsSpec extends LongRecovery("""
+class LongRecoverySmallPartitionsSpec extends LongRecovery(JournalSuite.withoutTags + """
       pekko.persistence.scylladb {
         journal.target-partition-size = 20
         journal.replay-batch-size = 50
