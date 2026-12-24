@@ -163,6 +163,17 @@ class EventDeletionSpec
       journal.tables.messages should have size 3
     }
 
+    "remove the events when it is tried again after a failure" in {
+      val journal = new Journal(List.fill(9)(1), partitionSize = 2)
+      journal.tables.failing = {
+        case statement if journal.isRowDelete(statement) => new RuntimeException("write timeout")
+      }
+      failureOf(journal.deletion.deleteTo("p", 7))
+      journal.tables.failing = PartialFunction.empty
+      succeeded(journal.deletion.deleteTo("p", 7))
+      journal.tables.messages.keySet shouldBe Set(8L, 9L)
+    }
+
     "be refused when it is switched off" in {
       val journal = new Journal(List(1, 1, 1), partitionSize = 10, "support-deletes = off")
       List(1L, Long.MaxValue).foreach { to =>
