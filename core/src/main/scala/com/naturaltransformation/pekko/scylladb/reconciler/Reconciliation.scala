@@ -83,9 +83,10 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
                tagTables.deleteEvent(tag, bucket, position.offset, pid, position.tagPidSequenceNr)
              }
              .runWith(Sink.ignore)
-      _ <- Future.traverse(persistenceIds) { pid =>
-             tagTables.deleteProgress(tag, pid).zip(tagTables.deleteScanning(pid))
-           }
+      // Not all at once, because the driver refuses too many requests at the same time.
+      _ <- Source(persistenceIds)
+             .mapAsync(10)(pid => tagTables.deleteProgress(tag, pid).zip(tagTables.deleteScanning(pid)))
+             .runWith(Sink.ignore)
     } yield Done
 
   /**
