@@ -124,6 +124,21 @@ class EventsByTagPubSubSpec
       }
     }
 
+    "not forget an announcement that comes when it is still busy" in {
+      val tag    = newTag()
+      val entity = start(newPid())
+      persistTagged(entity, Set(tag), 1 to 100: _*)
+      expectNoMessage(500.millis) // until the eventual consistency delay is over, so that the query finds all of them
+      withProbe(queries.eventsByTag(tag, NoOffset).map(_.event)) { probe =>
+        // It has read all events, but downstream doesn't want them yet.
+        probe.request(1).expectNext(1)
+        expectQueries(system, tag, count = 1)
+        persistTagged(entity, Set(tag), 101)
+        probe.expectNoMessage(1.second) // The announcement comes during this time.
+        probe.request(200).expectNextN(2 to 101)
+      }
+    }
+
     "work with special characters in the tag, and end its subscription" in {
       val entity = start(newPid(), in = other)
       List("with space", "with/slash", "with'quote", "名前").foreach { tag =>

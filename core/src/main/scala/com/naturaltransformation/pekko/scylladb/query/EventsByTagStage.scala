@@ -103,6 +103,9 @@ private[scylladb] final class EventsByTagStage(
       private var known                               = KnownPositions(start.positions, now())
       private var search: Option[MissingEventsSearch] = None
 
+      // Events have been announced when a query was in progress. That one may have read the database before they came.
+      private var announced = false
+
       private var backTrackInProgress = false
       private var nextLongBackTrack   = settings.backtrack.longInterval.map(Deadline.now + _)
 
@@ -128,6 +131,7 @@ private[scylladb] final class EventsByTagStage(
       override protected def onTimer(timerKey: Any): Unit = timerKey match {
         case Poll | OneOffPoll | TagNotification(_) =>
           if (state == Idle) search.fold(query())(continueSearch)
+          else announced = announced || timerKey.isInstanceOf[TagNotification]
         case Cleanup   => settings.cleanUpPersistenceIds.foreach(age => known = known.withoutOlderThan(age, now()))
         case BackTrack => backTrack()
         case other     => throw new IllegalStateException("Unexpected timerKey: " + other)
@@ -144,6 +148,7 @@ private[scylladb] final class EventsByTagStage(
       }
 
       private def query(): Unit = {
+        announced = false
         toOffset = currentToOffset()
         verbose(s"Query $currentBucket from ${formatOffset(fromOffset)} to ${formatOffset(toOffset)}")
         readPage(reader.events(tag, currentBucket, fromOffset, toOffset))
@@ -244,6 +249,7 @@ private[scylladb] final class EventsByTagStage(
             log.debug("[{}] Current query finished and has passed the eventual consistency delay, ending.", tag)
             completeStage()
           case None if refreshInterval.isEmpty => scheduleOnce(OneOffPoll, settings.eventualConsistency)
+          case None if announced               => query()
           case None                            => // wait for the next poll
         }
       }
