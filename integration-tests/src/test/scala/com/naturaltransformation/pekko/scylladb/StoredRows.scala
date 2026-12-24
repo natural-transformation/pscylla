@@ -73,11 +73,17 @@ trait StoredRows { this: ScyllaSpec =>
     cql(s"SELECT deleted_to FROM $keyspace.metadata WHERE persistence_id = ?", pid).headOption
       .map(_.getLong("deleted_to"))
 
+  /** Empties the table of all persistence ids. TRUNCATE would do the same, but it keeps the whole server busy. */
+  def deleteAllPersistenceIds(): Unit =
+    cql(s"SELECT persistence_id FROM $keyspace.all_persistence_ids").map(_.getString("persistence_id")).foreach { pid =>
+      cql(s"DELETE FROM $keyspace.all_persistence_ids WHERE persistence_id = ?", pid)
+    }
+
   /** The cleanup tool with the configured settings and some others. It is not a dry run, unless you want one. */
   def newCleanup(overrides: String = "", in: ActorSystem = system): Cleanup = {
     val config = ConfigFactory
       .parseString(overrides)
-      .withFallback(ConfigFactory.parseString("dry-run = off"))
+      .withFallback(ConfigFactory.parseString("dry-run = off, operation-timeout = 60s"))
       .withFallback(in.settings.config.getConfig("pekko.persistence.scylladb.cleanup"))
     new Cleanup(in, new CleanupSettings(config))
   }

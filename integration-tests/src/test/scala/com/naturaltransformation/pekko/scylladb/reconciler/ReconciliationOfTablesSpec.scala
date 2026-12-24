@@ -28,13 +28,19 @@ import org.apache.pekko.actor.{ActorIdentity, ActorRef, ActorSystem, Identify}
 import org.apache.pekko.stream.scaladsl.Sink
 import org.apache.pekko.testkit.TestProbe
 
+import org.scalatest.time.{Minutes, Span}
+
 /** The parts of the reconciliation that change whole tables. Partitions and pages are small, so that there are many. */
 class ReconciliationOfTablesSpec
     extends ScyllaSpec("""
-      pekko.persistence.scylladb.journal {
-        target-partition-size = 5
-        # Tombstones must not be collected during a test.
-        tombstone-gc-mode = timeout
+      pekko.persistence.scylladb {
+        journal {
+          target-partition-size = 5
+          # Tombstones must not be collected during a test.
+          tombstone-gc-mode = timeout
+        }
+        # The journal writes tag_scanning some time after the events. That must not happen after a delete here.
+        events-by-tag.scanning-flush-interval = 1h
       }
       datastax-java-driver.profiles.pekko-persistence-scylladb-profile.basic.request.page-size = 4
     """)
@@ -53,14 +59,15 @@ class ReconciliationOfTablesSpec
     pid
   }
 
-  /** Deletes rows that don't exist, one by one. Every delete leaves a tombstone. */
-  private def writeTombstones(pid: String): Unit = {
+  /** Deletes rows that don't exist, one by one. Every delete leaves a tombstone, and they come before the events. */
+  private def writeTombstones(pid: String, partition: Long): Unit = {
     val delete = ScyllaDb.session.prepare(
-      s"DELETE FROM $keyspace.messages WHERE persistence_id = ? AND partition_nr = 0 AND sequence_nr = ? AND timestamp = ?"
+      s"DELETE FROM $keyspace.messages WHERE persistence_id = ? AND partition_nr = ? AND sequence_nr = ? AND timestamp = ?"
     )
-    (1 to 25000).map(nr => delete.bind(pid, Long.box(nr), Uuids.timeBased())).grouped(500).foreach { group =>
-      ScyllaDb.session.execute(BatchStatement.newInstance(BatchType.UNLOGGED).addAll(group.asJava))
-    }
+    (-25000 to -1)
+      .map(nr => delete.bind(pid, Long.box(partition), Long.box(nr), Uuids.timeBased()))
+      .grouped(500)
+      .foreach(group => ScyllaDb.session.execute(BatchStatement.newInstance(BatchType.UNLOGGED).addAll(group.asJava)))
   }
 
   /** The number of rows in each page, when the persistence ids of all events are read. */
@@ -71,6 +78,19 @@ class ReconciliationOfTablesSpec
     sizes(ScyllaDb.session.executeAsync(query.setPageSize(4)).toCompletableFuture.join())
   }
 
+  /**
+   * The driver may wait only one millisecond for the statements of this tool. TRUNCATE takes seconds, or even minutes on a
+   * busy server. So the tool must wait longer than the driver does by default.
+   */
+  private def truncateTagView(): Unit = {
+    val impatient = newSystem("""
+      datastax-java-driver.profiles.impatient.basic.request.timeout = 1ms
+      pekko.persistence.scylladb.reconciler.write-profile = impatient
+    """)
+    try new Reconciliation(impatient).truncateTagView().futureValue(timeout(Span(5, Minutes)))
+    finally shutdown(impatient)
+  }
+
   "truncateTagView" must {
 
     "remove the events of all tags, which can then be written again" in {
@@ -78,7 +98,7 @@ class ReconciliationOfTablesSpec
       val pid1         = newEntity(tag1)
       val pid2         = newEntity(tag1, tag2)
 
-      reconciliation.truncateTagView().futureValue
+      truncateTagView()
       List(pid1, pid2).foreach { pid =>
         stored(pid).keySet shouldBe Set("messages", "all_persistence_ids")
         reconciliation.tagsForPersistenceId(pid).futureValue shouldBe empty
@@ -121,11 +141,13 @@ class ReconciliationOfTablesSpec
 
     "find those that come after many deleted events" in {
       val pids = List.fill(20)(newEntity())
-      writeTombstones(pid = "deleted")
-      // ScyllaDB returns empty pages, although there are more rows after them. Or else this tests nothing.
-      pageSizes.dropWhile(_ > 0).exists(_ > 0) shouldBe true
+      // Into the partition that comes first when the whole table is read.
+      val first = cql(s"SELECT DISTINCT persistence_id, partition_nr FROM $keyspace.messages").head
+      writeTombstones(first.getString("persistence_id"), first.getLong("partition_nr"))
+      // ScyllaDB returns an empty page, although all rows come after it. Or else this tests nothing.
+      pageSizes.head shouldBe 0
 
-      cql(s"TRUNCATE $keyspace.all_persistence_ids")
+      deleteAllPersistenceIds()
       reconciliation.rebuildAllPersistenceIds().futureValue
       persistenceIds should contain allElementsOf pids
     }

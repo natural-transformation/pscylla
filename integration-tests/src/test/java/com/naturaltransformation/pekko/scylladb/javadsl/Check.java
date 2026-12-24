@@ -26,7 +26,7 @@ final class Check {
   private Check() {}
 
   static <T> T await(CompletionStage<T> stage) throws Exception {
-    return stage.toCompletableFuture().get(60, TimeUnit.SECONDS);
+    return stage.toCompletableFuture().get(5, TimeUnit.MINUTES);
   }
 
   static void equal(Object expected, Object actual) {

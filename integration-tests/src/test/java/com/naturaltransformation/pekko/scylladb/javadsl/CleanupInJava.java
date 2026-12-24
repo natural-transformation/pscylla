@@ -38,7 +38,7 @@ public final class CleanupInJava {
 
   public CleanupInJava(ActorSystem system) {
     Config config =
-        ConfigFactory.parseString("dry-run = off")
+        ConfigFactory.parseString("dry-run = off, operation-timeout = 60s")
             .withFallback(
                 system.settings().config().getConfig("pekko.persistence.scylladb.cleanup"));
     this.system = system;

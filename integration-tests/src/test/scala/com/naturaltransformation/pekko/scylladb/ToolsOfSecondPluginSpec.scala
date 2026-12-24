@@ -44,6 +44,7 @@ class ToolsOfSecondPluginSpec extends ScyllaSpec with StoredRows {
 
   override def newSystem(moreOverrides: String = ""): ActorSystem = {
     val config = ConfigFactory.parseString(s"""
+      pekko.persistence.scylladb.events-by-tag.scanning-flush-interval = 1h
       second-plugin = $${pekko.persistence.scylladb}
       second-plugin {
         journal.keyspace = $second

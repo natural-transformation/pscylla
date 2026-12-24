@@ -75,7 +75,7 @@ class HealthCheckSpec extends ScyllaSpec("pekko.persistence.scylladb.healthcheck
     }
 
     "fail when the query is wrong" in {
-      expectFailure(query("SELECT everything"), reason = "Unrecognized name everything")
+      expectFailure(query("NOT A QUERY"), reason = "SyntaxError")
     }
 
     "fail when the table doesn't exist" in {

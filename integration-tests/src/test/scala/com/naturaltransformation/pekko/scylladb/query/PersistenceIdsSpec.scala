@@ -18,17 +18,19 @@ package com.naturaltransformation.pekko.scylladb.query
 
 import scala.concurrent.duration._
 
-import com.naturaltransformation.pekko.scylladb.ScyllaSpec
+import com.naturaltransformation.pekko.scylladb.{ScyllaSpec, StoredRows}
 
 import org.apache.pekko.stream.scaladsl.{Sink, Source}
 import org.apache.pekko.stream.testkit.TestSubscriber
 import org.apache.pekko.stream.testkit.scaladsl.TestSink
 
 /** Queries of all persistence ids. The pages are small, so that there are always several. */
-class PersistenceIdsSpec extends ScyllaSpec("""
+class PersistenceIdsSpec
+    extends ScyllaSpec("""
       pekko.persistence.scylladb.query.refresh-interval = 300ms
       datastax-java-driver.profiles.pekko-persistence-scylladb-profile.basic.request.page-size = 5
-    """) {
+    """)
+    with StoredRows {
 
   /** The queries return what the other tests have written too. So the tests look only at those with their own prefix. */
   private def newPrefix(): String = s"${newPid()}-"
@@ -89,7 +91,7 @@ class PersistenceIdsSpec extends ScyllaSpec("""
     }
 
     "wait for the first one when there are none" in {
-      cql(s"TRUNCATE $keyspace.all_persistence_ids")
+      deleteAllPersistenceIds()
       val probe = queries.persistenceIds().runWith(TestSink[String]())
       probe.request(10)
       probe.expectNoMessage(300.millis)

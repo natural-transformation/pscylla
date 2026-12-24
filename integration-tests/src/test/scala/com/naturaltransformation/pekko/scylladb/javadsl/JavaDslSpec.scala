@@ -28,7 +28,10 @@ import org.apache.pekko.persistence.SnapshotMetadata
 import org.apache.pekko.persistence.query.PersistenceQuery
 
 /** Runs the code in src/test/java. It shows that the Java API can be used in Java, and that it does the same. */
-class JavaDslSpec extends ScyllaSpec with StoredRows with SnapshotRows {
+class JavaDslSpec
+    extends ScyllaSpec("pekko.persistence.scylladb.events-by-tag.scanning-flush-interval = 1h")
+    with StoredRows
+    with SnapshotRows {
 
   /** 3 events with a tag, and a snapshot after each of the first two. */
   private def newEntity(tag: String): String = {
@@ -160,7 +163,7 @@ class JavaDslSpec extends ScyllaSpec with StoredRows with SnapshotRows {
       reconciliation.truncateTagView()
       taggedEvents(pid, tag) shouldBe Nil
 
-      cql(s"TRUNCATE $keyspace.all_persistence_ids")
+      deleteAllPersistenceIds()
       reconciliation.rebuildAllPersistenceIds()
       stored(pid).keySet should contain("all_persistence_ids")
     }

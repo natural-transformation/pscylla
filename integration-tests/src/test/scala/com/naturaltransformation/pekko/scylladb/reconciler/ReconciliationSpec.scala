@@ -31,7 +31,13 @@ object ReconciliationSpec {
   private val firstTimeBucket =
     LocalDateTime.now(ZoneOffset.UTC).minusHours(5).format(DateTimeFormatter.ofPattern("yyyyMMdd'T'HH:mm"))
 
-  val config: String = s"""pekko.persistence.scylladb.events-by-tag.first-time-bucket = "$firstTimeBucket""""
+  val config: String = s"""
+    pekko.persistence.scylladb.events-by-tag {
+      first-time-bucket = "$firstTimeBucket"
+      # The journal writes tag_scanning some time after the events. That must not happen after a delete here.
+      scanning-flush-interval = 1h
+    }
+  """
 }
 
 /** Repairing the tag_views table: deleting the events of a persistence id, and writing them again. */
