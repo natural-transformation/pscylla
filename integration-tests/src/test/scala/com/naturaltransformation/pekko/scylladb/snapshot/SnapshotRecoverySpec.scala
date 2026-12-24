@@ -21,15 +21,15 @@ import java.nio.ByteBuffer
 import scala.concurrent.duration._
 import scala.util.Random
 
-import com.naturaltransformation.pekko.scylladb.{ScyllaSpec, TestEntity}
+import com.naturaltransformation.pekko.scylladb.{ScyllaSpec, StoredRows, TestEntity}
 
-import org.apache.pekko.actor.{ActorRef, ActorSystem}
+import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.persistence._
 import org.apache.pekko.testkit.EventFilter
 import org.apache.pekko.util.ByteString
 
 /** Loading snapshots, also when some of them can't be read. */
-class SnapshotRecoverySpec extends ScyllaSpec with SnapshotRows {
+class SnapshotRecoverySpec extends ScyllaSpec with SnapshotRows with StoredRows {
 
   private val events = (1 to 10).map(n => s"e-$n").toList
 
@@ -44,11 +44,6 @@ class SnapshotRecoverySpec extends ScyllaSpec with SnapshotRows {
     stop(entity)
     snapshotsOf(pid).keySet shouldBe Set(2L, 4L, 6L, 8L, 10L)
     pid
-  }
-
-  private def takeSnapshot(entity: ActorRef): Unit = {
-    entity ! TestEntity.TakeSnapshot
-    expectMsgType[SaveSnapshotSuccess]
   }
 
   private def update(pid: String, sequenceNrs: Seq[Long])(change: String, values: Any*): Unit =
@@ -108,7 +103,7 @@ class SnapshotRecoverySpec extends ScyllaSpec with SnapshotRows {
       }
 
       // The snapshot with sequence number 4 is fine. With one more attempt it is found.
-      val patient = newSystem("pekko.persistence.scylladb.snapshot.max-load-attempts = 4")
+      val patient = newReadySystem("pekko.persistence.scylladb.snapshot.max-load-attempts = 4")
       try stateOf(start(pid, in = patient)) shouldBe TestEntity.State(events, replayed = 6, lastSequenceNr = 10)
       finally shutdown(patient)
     }

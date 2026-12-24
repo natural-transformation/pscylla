@@ -79,8 +79,8 @@ class ReconciliationOfTablesSpec
   }
 
   /**
-   * The driver may wait only one millisecond for the statements of this tool. TRUNCATE takes seconds, or even minutes on a
-   * busy server. So the tool must wait longer than the driver does by default.
+   * The driver may wait only one millisecond for the statements of this tool. TRUNCATE takes much longer than others, so
+   * the tool must not rely on what the driver does by default.
    */
   private def truncateTagView(): Unit = {
     val impatient = newSystem("""
@@ -120,8 +120,9 @@ class ReconciliationOfTablesSpec
     "add those that were written while the feature was off" in {
       val known = newEntity()
 
-      val withoutPersistenceIds = newSystem("pekko.persistence.scylladb.journal.support-all-persistence-ids = off")
-      val unknown               =
+      val withoutPersistenceIds =
+        newReadySystem("pekko.persistence.scylladb.journal.support-all-persistence-ids = off")
+      val unknown =
         try
           List.fill(9) {
             val pid    = newPid()

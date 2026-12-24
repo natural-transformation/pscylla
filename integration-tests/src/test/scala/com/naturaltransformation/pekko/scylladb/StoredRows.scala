@@ -19,10 +19,14 @@ package com.naturaltransformation.pekko.scylladb
 import com.typesafe.config.ConfigFactory
 
 import com.naturaltransformation.pekko.scylladb.cleanup.{Cleanup, CleanupSettings}
+import com.naturaltransformation.pekko.scylladb.query.scaladsl.ScyllaReadJournal
 
 import org.apache.pekko.actor.{ActorRef, ActorSystem}
 import org.apache.pekko.persistence.SaveSnapshotSuccess
 import org.apache.pekko.persistence.journal.Tagged
+import org.apache.pekko.persistence.query.PersistenceQuery
+
+import org.scalatest.time.{Seconds, Span}
 
 /** Tables of the plugin as a whole, for tests of the tools that delete and rebuild them. */
 trait StoredRows { this: ScyllaSpec =>
@@ -87,6 +91,23 @@ trait StoredRows { this: ScyllaSpec =>
       .withFallback(in.settings.config.getConfig("pekko.persistence.scylladb.cleanup"))
     new Cleanup(in, new CleanupSettings(config))
   }
+
+  /**
+   * Another node of the application, which is ready for use. The plugin creates the tables when it is used for the first
+   * time. On a busy server that can take longer than a persistent actor waits.
+   */
+  def newReadySystem(overrides: String): ActorSystem = {
+    val node = newSystem(overrides)
+    initialize(node, ScyllaReadJournal.Identifier)
+    node
+  }
+
+  /** Waits until a plugin has created its tables. */
+  def initialize(node: ActorSystem, queryPluginId: String): Unit =
+    PersistenceQuery(node)
+      .readJournalFor[ScyllaReadJournal](queryPluginId)
+      .initialize()
+      .futureValue(timeout(Span(120, Seconds)))
 
   /** Runs a persistent actor, and stops it. It must not run at the same time as the tools. */
   def withEntity(pid: String)(use: ActorRef => Unit): Unit = {

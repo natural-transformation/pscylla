@@ -24,26 +24,24 @@ import com.datastax.oss.driver.api.core.uuid.Uuids
 
 import com.naturaltransformation.pekko.scylladb.journal.{Serialized, TagWriters, TimeBucket}
 import com.naturaltransformation.pekko.scylladb.serialization.SerializedPayload
-import com.naturaltransformation.pekko.scylladb.{Hour, ScyllaSpec, SilentSessionProvider}
+import com.naturaltransformation.pekko.scylladb.{Hour, ScyllaSpec, SilentSessionProvider, StoredRows}
 
 import org.apache.pekko.actor.{ActorSystem, ExtendedActorSystem}
 import org.apache.pekko.testkit.EventFilter
 
 /** The first health check opens the connection. That can take longer than the default timeout. */
-class HealthCheckSpec extends ScyllaSpec("pekko.persistence.scylladb.healthcheck.timeout = 30s") {
+class HealthCheckSpec extends ScyllaSpec("pekko.persistence.scylladb.healthcheck.timeout = 30s") with StoredRows {
 
-  private def withSystem(overrides: String)(test: ActorSystem => Unit): Unit = {
-    val other = newSystem(overrides)
+  private def withSystem(other: ActorSystem)(test: ActorSystem => Unit): Unit =
     try test(other)
     finally shutdown(other)
-  }
 
   private def query(cql: String): String =
     s"""pekko.persistence.scylladb.healthcheck.health-check-cql = "$cql""""
 
   /** Expects that the health check fails with other settings, and that it logs this reason. */
   private def expectFailure(overrides: String, reason: String): Unit =
-    withSystem(overrides) { other =>
+    withSystem(newSystem(overrides)) { other =>
       EventFilter
         .warning(pattern = s"Failed to execute health check due to: .*$reason", occurrences = 1)
         .intercept {
@@ -69,7 +67,8 @@ class HealthCheckSpec extends ScyllaSpec("pekko.persistence.scylladb.healthcheck
     }
 
     "succeed when the query finds nothing" in {
-      withSystem(query("SELECT * FROM system_schema.keyspaces WHERE keyspace_name = 'unknown'")) { other =>
+      val findsNothing = query("SELECT * FROM system_schema.keyspaces WHERE keyspace_name = 'unknown'")
+      withSystem(newReadySystem(findsNothing)) { other =>
         new ScyllaHealthCheck(other)().futureValue shouldBe true
       }
     }
@@ -100,7 +99,7 @@ class HealthCheckSpec extends ScyllaSpec("pekko.persistence.scylladb.healthcheck
     }
 
     "fail when the journal has stopped, although the database is fine" in {
-      withSystem("") { other =>
+      withSystem(newReadySystem("")) { other =>
         val healthCheck = new ScyllaHealthCheck(other)
         persist(start(newPid(), in = other), "a")
         healthCheck().futureValue shouldBe true

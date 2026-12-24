@@ -96,6 +96,7 @@ class TimeToLiveSpec
             _.getLong("tag_pid_sequence_nr")
           )
 
+        initialize(other, ScyllaReadJournal.Identifier)
         val entity = start(pid, in = other)
         persist(entity, tagged(1, 3, tag): _*)
         stop(entity)

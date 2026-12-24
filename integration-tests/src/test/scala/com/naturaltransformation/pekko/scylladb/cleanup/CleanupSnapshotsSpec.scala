@@ -101,6 +101,13 @@ class CleanupSnapshotsSpec extends ScyllaSpec with StoredRows with SnapshotRows 
       remaining(pid) shouldBe Set(2, 3, 4)
     }
 
+    "keep a snapshot after that time, even if an older one comes later" in {
+      // The clocks of two nodes are never the same.
+      val pid = newSnapshots(1000, 3000, 2000, 4000)
+      cleanup.deleteBeforeSnapshot(pid, 1, 2500).futureValue shouldBe Some(SnapshotMetadata(pid, 2, 3000))
+      remaining(pid) shouldBe Set(2, 3, 4)
+    }
+
     "treat the time as exclusive" in {
       val pid = newSnapshots(1000, 2000, 3000, 4000)
       cleanup.deleteBeforeSnapshot(pid, 1, 2000).futureValue shouldBe Some(SnapshotMetadata(pid, 3, 3000))

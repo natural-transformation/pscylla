@@ -98,14 +98,23 @@ class DatabaseOutageSpec extends ScyllaSpec("pekko.persistence.scylladb.healthch
     }
 
     "not even fail if the driver may wait for the database" in {
-      withProxy("datastax-java-driver.advanced.reconnect-on-init = true") { (database, application) =>
+      withProxy("""
+        datastax-java-driver.advanced.reconnect-on-init = true
+        pekko.persistence.scylladb {
+          journal {
+            circuit-breaker.call-timeout = 120s
+            recovery-event-timeout = 120s
+          }
+          snapshot.circuit-breaker.call-timeout = 120s
+        }
+      """) { (database, application) =>
         // Nobody starts this one again if it fails.
         val entity = application.actorOf(TestEntity.props(newPid()))
         entity ! TestEntity.GetState
         expectNoMessage(300.millis)
 
         database.open()
-        expectMsg(30.seconds, TestEntity.State(Nil, replayed = 0, lastSequenceNr = 0))
+        expectMsg(120.seconds, TestEntity.State(Nil, replayed = 0, lastSequenceNr = 0))
       }
     }
   }

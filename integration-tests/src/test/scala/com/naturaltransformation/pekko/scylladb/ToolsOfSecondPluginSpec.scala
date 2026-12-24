@@ -57,6 +57,11 @@ class ToolsOfSecondPluginSpec extends ScyllaSpec with StoredRows {
     )
   }
 
+  override protected def beforeAll(): Unit = {
+    super.beforeAll()
+    initialize(system, "second-plugin.query")
+  }
+
   override protected def afterAll(): Unit = {
     super.afterAll()
     cql(s"DROP KEYSPACE IF EXISTS $second")

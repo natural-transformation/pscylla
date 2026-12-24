@@ -179,7 +179,7 @@ class JavaDslSpec
     }
 
     "be opened by a provider in Java" in {
-      val other = newSystem(
+      val other = newReadySystem(
         s"""pekko.persistence.scylladb.session-provider = "${classOf[SessionProviderInJava].getName}""""
       )
       try {
