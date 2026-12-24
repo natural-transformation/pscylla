@@ -147,7 +147,9 @@ private[scylladb] final class EventsByPersistenceIdStage(
 
       /** Goes on with the current page, until downstream has an event or a new query has been started. */
       @tailrec private def continue(): Unit = state match {
-        case _: ReadingPage if reachedEnd                                  => completeStage()
+        case _: ReadingPage if count >= max => completeStage()
+        // Not before the end of the result. The last sequence number can have been used several times, see emit.
+        case ReadingPage(page, _, _) if isExhausted(page) && reachedEnd    => completeStage()
         case ReadingPage(page, purpose, rowsSeen) if isExhausted(page)     => queryFinished(purpose, rowsSeen)
         case ReadingPage(page, purpose, rowsSeen) if page.remaining() == 0 => fetchNextPage(page, purpose, rowsSeen)
         case ReadingPage(page, _, _) if isAvailable(out)                   =>

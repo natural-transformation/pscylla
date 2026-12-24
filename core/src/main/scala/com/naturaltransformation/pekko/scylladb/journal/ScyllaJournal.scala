@@ -173,8 +173,12 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
     replayCallback: PersistentRepr => Unit
   ): Future[Unit] = {
     log.debug("[{}] asyncReplayMessages from [{}] to [{}]", persistenceId, fromSequenceNr, toSequenceNr)
+    // Pekko asks for a batch of sequence numbers, and for not more events than that. But when persistent actors with the
+    // same id were running at the same time, there are several events with the same sequence number. The replay filter
+    // needs all of them. So don't count events when the limit allows the whole range, or the last ones would be lost.
+    val limit = if (max > toSequenceNr - fromSequenceNr) Long.MaxValue else max
     events
-      .current(persistenceId, fromSequenceNr, toSequenceNr, max)(serialization.persistentRepr)
+      .current(persistenceId, fromSequenceNr, toSequenceNr, limit)(serialization.persistentRepr)
       .runForeach(replayCallback)
       .flatMap(_ => FutureUnit)
   }
