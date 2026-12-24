@@ -19,6 +19,7 @@ package com.naturaltransformation.pekko.scylladb.query
 import java.util.UUID
 
 import scala.concurrent.{ExecutionContext, Future, Promise}
+import scala.jdk.FutureConverters._
 
 import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, Row}
 
@@ -106,6 +107,8 @@ final class FakeTagViews(bucketSize: BucketSize, cut: Seq[Row] => List[Seq[Row]]
     }
     arrival.flatMap(_ => answer)(ExecutionContext.parasitic)
   }
+
+  override def nextPage(tag: Tag, page: AsyncResultSet): Future[AsyncResultSet] = page.fetchNextPage().asScala
 
   override def lastPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] = synchronized {
     backTrackings :+= (from -> to)

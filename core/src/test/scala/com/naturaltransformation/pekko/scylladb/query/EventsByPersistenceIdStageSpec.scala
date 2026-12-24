@@ -19,8 +19,10 @@ package com.naturaltransformation.pekko.scylladb.query
 import scala.concurrent.Await
 import scala.concurrent.duration._
 
-import com.datastax.oss.driver.api.core.cql.Row
 import com.typesafe.config.ConfigFactory
+
+import com.naturaltransformation.pekko.scylladb.PropertyChecks
+import com.naturaltransformation.pekko.scylladb.journal.FakeJournalTables
 
 import org.apache.pekko.NotUsed
 import org.apache.pekko.actor.ActorSystem
@@ -28,21 +30,23 @@ import org.apache.pekko.stream.scaladsl.{Sink, Source}
 import org.apache.pekko.stream.testkit.scaladsl.TestSink
 import org.apache.pekko.testkit.TestKit
 
-import org.scalacheck.Gen
+import org.scalacheck.{Gen, Shrink}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpecLike
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 class EventsByPersistenceIdStageSpec
     extends TestKit(ActorSystem("EventsByPersistenceIdStageSpec"))
     with AnyWordSpecLike
     with Matchers
-    with ScalaCheckPropertyChecks
+    with PropertyChecks
     with BeforeAndAfterAll {
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =
     PropertyCheckConfiguration(minSuccessful = 500)
+
+  // A smaller example would not be possible in a real journal.
+  private implicit def noShrink[T]: Shrink[T] = Shrink.shrinkAny
 
   override protected def afterAll(): Unit = shutdown(system)
 
@@ -80,34 +84,33 @@ class EventsByPersistenceIdStageSpec
 
   private def all(source: Source[Long, NotUsed]): Seq[Long] = Await.result(source.runWith(Sink.seq), 10.seconds)
 
-  /** Cuts rows into pages at random places. Pages can be empty, also the first and the last ones. */
-  private val cuts: Gen[Seq[Row] => List[Seq[Row]]] =
-    Gen.listOf(Gen.choose(0, 4)).map { sizes => (rows: Seq[Row]) =>
-      val (pages, rest) = sizes.foldLeft((List.empty[Seq[Row]], rows)) { case ((done, left), size) =>
-        (done :+ left.take(size), left.drop(size))
-      }
-      pages :+ rest
-    }
-
-  /** Partition size, and sizes of the writes. The journal refuses writes that span three partitions. */
-  private val journals: Gen[(Int, List[Int])] = for {
+  /** Partition size and events. A write can be larger than a partition, and then it leaves the one before it empty. */
+  private val journals: Gen[(Int, Vector[FakeEvent])] = for {
     partitionSize <- Gen.choose(1, 6)
-    writes        <- Gen.listOf(Gen.choose(1, partitionSize))
-  } yield (partitionSize, writes)
+    writes        <- Gen.listOf(Gen.choose(1, 2 * partitionSize))
+  } yield {
+    val partitions = FakeJournalTables.partitionsOf(writes, partitionSize)
+    (partitionSize, partitions.zipWithIndex.map { case (partition, n) => FakeEvent(n + 1L, partition) })
+  }
 
   "A query for current events" must {
 
     "emit every event once and in order, for any layout of partitions and pages" in {
-      forAll(journals, cuts, Gen.choose(0L, 20L), Gen.choose(0L, 40L), Gen.choose(0L, 20L), Gen.choose(0L, 30L)) {
-        case ((partitionSize, writes), cut, from, to, deletedTo, max) =>
-          val stored   = FakeMessages.written(writes, partitionSize)
-          val deleted  = math.min(deletedTo, stored.size)
-          val messages = new FakeMessages(stored.filter(_.sequenceNr > deleted), deleted, cut)
-          val expected = stored.map(_.sequenceNr).filter(nr => nr > deleted && nr >= from && nr <= to).take(max.toInt)
+      forAll(
+        journals,
+        RandomPages.cuts,
+        Gen.choose(0L, 20L),
+        Gen.choose(0L, 40L),
+        Gen.choose(0L, 20L),
+        Gen.choose(0L, 30L)
+      ) { case ((partitionSize, stored), cut, from, to, deletedTo, max) =>
+        val deleted  = math.min(deletedTo, stored.size)
+        val messages = new FakeMessages(stored.filter(_.sequenceNr > deleted), deleted, cut)
+        val expected = stored.map(_.sequenceNr).filter(nr => nr > deleted && nr >= from && nr <= to).take(max.toInt)
 
-          all(events(messages, partitionSize, from, to, max)) shouldBe expected
-          // At most the partitions with events, and the two after them. More means that it asks the same again.
-          messages.queries should be <= (stored.map(_.partition).distinct.size + 3)
+        all(events(messages, partitionSize, from, to, max)) shouldBe expected
+        // At most every partition up to the last one, and the two after it. More means that it asks the same again.
+        messages.queries should be <= (stored.lastOption.fold(0)(_.partition.toInt + 1) + 3)
       }
     }
 

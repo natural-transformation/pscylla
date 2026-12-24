@@ -15,6 +15,7 @@ import java.lang.{Long => JLong}
 import java.util.UUID
 
 import scala.concurrent.{ExecutionContext, Future}
+import scala.jdk.FutureConverters._
 
 import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, Row}
 
@@ -61,6 +62,9 @@ private[scylladb] trait TagViewReader {
   /** The first page of the events in a time bucket, with offsets between `from` and `to` (both exclusive). */
   def events(tag: Tag, bucket: TimeBucket, from: UUID, to: UUID): Future[AsyncResultSet]
 
+  /** The page after this one. There must be one. */
+  def nextPage(tag: Tag, page: AsyncResultSet): Future[AsyncResultSet]
+
   /** The last position of each persistence id, with offsets from `from` (exclusive) to `to` (inclusive). */
   def lastPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]]
 }
@@ -85,24 +89,25 @@ private[scylladb] final class TagViews(
   /** Prepares the statements, to be ready for the first query. */
   def initialize(): Future[Any] = selectEvents.futureResult().zip(selectSequenceNrs.futureResult())
 
-  /** Failed queries are retried, see the `retries` settings. */
   override def events(tag: Tag, bucket: TimeBucket, from: UUID, to: UUID): Future[AsyncResultSet] =
-    Retries.retry(
-      settings.retrySettings,
-      onFailure = (attempt, reason, nextRetry) =>
-        log.warning(
-          "Query of tag [{}] failed. {} from offset: {} to offset: {}. " +
-            s"Attempt $attempt. Next retry in: ${nextRetry.toCoarsest}. Reason: $reason",
-          tag,
-          bucket,
-          formatOffset(from),
-          formatOffset(to)
-        )
-    ) { () =>
+    retry(tag, s"$bucket from offset: ${formatOffset(from)} to offset: ${formatOffset(to)}.") {
       selectEvents.futureResult().flatMap { ps =>
         session.firstPage(ps.bind(tag, bucket.key: JLong, from, to).setExecutionProfileName(readProfile))
       }
     }
+
+  override def nextPage(tag: Tag, page: AsyncResultSet): Future[AsyncResultSet] =
+    retry(tag, "Next page.")(page.fetchNextPage().asScala)
+
+  /** Failed queries are retried, see the `retries` settings. */
+  private def retry(tag: Tag, what: => String)(query: => Future[AsyncResultSet]): Future[AsyncResultSet] =
+    Retries.retry(
+      settings.retrySettings,
+      onFailure = (attempt, reason, nextRetry) =>
+        log.warning(
+          s"Query of tag [$tag] failed. $what Attempt $attempt. Next retry in: ${nextRetry.toCoarsest}. Reason: $reason"
+        )
+    )(() => query)
 
   override def lastPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] =
     scan(tag, from, to)((position, known) => position.tagPidSequenceNr > known.tagPidSequenceNr)

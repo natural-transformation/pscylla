@@ -62,6 +62,19 @@ object FakeDb {
       override def fetchNextPage(): CompletionStage[AsyncResultSet] = CompletableFuture.failedFuture(failure)
     }
 
+  /** The first page is fine. Fetching the second one fails a number of times, and then it works. */
+  def failingPages(first: Seq[Row], failure: Throwable, failures: Int, second: Seq[Row]): AsyncResultSet =
+    new FakePages(first, List(second)) {
+      private var left = failures
+
+      override def fetchNextPage(): CompletionStage[AsyncResultSet] =
+        if (left == 0) super.fetchNextPage()
+        else {
+          left -= 1
+          CompletableFuture.failedFuture(failure)
+        }
+    }
+
   private class FakePages(page: Seq[Row], others: List[Seq[Row]]) extends AsyncResultSet {
     private var left = page.toList
 
