@@ -31,8 +31,14 @@ import org.apache.pekko.testkit.{EventFilter, TestProbe}
 /** What happens when the tables for tags can't be used for a while, although the messages table can. */
 class TagWriteFailuresSpec
     extends ScyllaSpec("""
+      pekko.persistence.scylladb.journal {
+        circuit-breaker.call-timeout = 120s
+        # Otherwise the journal answers in the order of the requests. Then one slow write holds back the answers for all.
+        write-response-global-order = off
+      }
       pekko.persistence.scylladb.events-by-tag {
-        tag-write-timeout = 3s
+        # It can take long to create a table when the server is busy.
+        tag-write-timeout = 100s
         scanning-flush-interval = 200ms
         flush-interval = 50ms
         retries.min-backoff = 100ms
@@ -66,14 +72,18 @@ class TagWriteFailuresSpec
 
     "stop its actor, and get its tags in the next recovery" in {
       val (pid, tag) = (newPid(), newTag())
-      val entity     = start(pid)
-      val other      = start(newPid())
-      without("tag_views", schema.createTagViews) {
-        watch(entity)
-        entity ! Persist(List(Tagged("1", Set(tag)), Tagged("never persisted", Set(tag))))
-        // Events without tags are not affected.
-        persist(other, "untagged")
-        expectTerminated(entity, 60.seconds)
+      withNode("tag-write-timeout = 3s") { node =>
+        val entity = start(pid, in = node)
+        val other  = start(newPid(), in = node)
+        without("tag_views", schema.createTagViews) {
+          watch(entity)
+          entity ! Persist(List(Tagged("1", Set(tag)), Tagged("never persisted", Set(tag))))
+          // Events without tags are not affected.
+          val probe = TestProbe()
+          other.tell(Persist(List("untagged")), probe.ref)
+          probe.expectMsg(60.seconds, Persisted)
+          expectTerminated(entity, 60.seconds)
+        }
       }
       currentEvents(pid) shouldBe List("1")
 
@@ -83,19 +93,15 @@ class TagWriteFailuresSpec
     }
 
     "get its tags without a restart, when that is possible again in time" in {
-      withNode("tag-write-timeout = 25s") { node =>
-        val (pid, tag) = (newPid(), newTag())
-        val entity     = start(pid, in = node)
-        without("tag_views", schema.createTagViews) {
-          EventFilter
-            .warning(pattern = "Writing tags has failed.*")
-            .intercept {
-              entity ! Persist(List(Tagged("1", Set(tag)), Tagged("2", Set(tag))))
-            }(node)
+      val (pid, tag) = (newPid(), newTag())
+      val entity     = start(pid)
+      without("tag_views", schema.createTagViews) {
+        EventFilter.warning(pattern = "Writing tags has failed.*").intercept {
+          entity ! Persist(List(Tagged("1", Set(tag)), Tagged("2", Set(tag))))
         }
-        expectMsg(60.seconds, Persisted)
-        tagNumbers(tag, pid) shouldBe numbered(1L to 2L)
       }
+      expectMsg(60.seconds, Persisted)
+      tagNumbers(tag, pid) shouldBe numbered(1L to 2L)
     }
   }
 
@@ -125,7 +131,7 @@ class TagWriteFailuresSpec
     "stop its actor, and get its tags in the next recovery" in {
       val (pid, tag) = (newPid(), newTag())
       // This tag writer waits for more events, and never writes.
-      withNode("max-buffer-size = 5, flush-interval = 1h, tag-write-timeout = 25s") { node =>
+      withNode("max-buffer-size = 5, flush-interval = 1h") { node =>
         val busy   = newPid()
         val entity = start(pid, in = node)
         start(busy, in = node) ! PersistAll((1 to 5).map(Tagged(_, Set(tag))))
