@@ -15,8 +15,6 @@ import java.util.UUID
 
 import scala.concurrent.duration.Deadline
 
-import com.datastax.oss.driver.api.core.uuid.Uuids
-
 import com.naturaltransformation.pekko.scylladb.journal.TimeBucket
 import com.naturaltransformation.pekko.scylladb.query.MissingEventsSearch._
 import com.naturaltransformation.pekko.scylladb.util.TimeUuids
@@ -92,8 +90,15 @@ private[scylladb] final case class MissingEventsSearch(
   /** The deadline that decides about the outcome. */
   def deadline: Deadline = if (required.isEmpty) optionalDeadline else requiredDeadline
 
-  /** The events to deliver, in the order of their offsets. */
-  def result: List[TagViewRow] = found.sortBy(event => (event.offset, event.tagPidSequenceNr))(deliveryOrder)
+  /**
+   * The events to deliver, in the order of their offsets. But those of one persistence id are always in the order of their
+   * numbers, also when the clocks of the nodes that have written them are different.
+   */
+  def result: List[TagViewRow] = {
+    val byOffset = found.sortBy(_.offset)(TimeUuids.ordering)
+    val byNumber = byOffset.groupBy(_.persistenceId).view.mapValues(_.sortBy(_.tagPidSequenceNr).iterator).toMap
+    byOffset.map(event => byNumber(event.persistenceId).next())
+  }
 
   private def firstBucket: TimeBucket = TimeBucket(to, bucket.bucketSize)
 
@@ -110,9 +115,6 @@ private[scylladb] object MissingEventsSearch {
   sealed trait Outcome
   case object Finished extends Outcome
   case object Failed   extends Outcome
-
-  private val deliveryOrder: Ordering[(UUID, TagPidSequenceNr)] =
-    Ordering.Tuple2(TimeUuids.ordering, Ordering.Long)
 
   private def contains(numbers: Numbers, pid: PersistenceId, number: TagPidSequenceNr): Boolean =
     numbers.get(pid).exists(_.contains(number))
@@ -133,6 +135,7 @@ private[scylladb] object MissingEventsSearch {
     event: TagViewRow,
     lastKnown: Option[TagPidSequenceNr],
     from: UUID,
+    to: UUID,
     bucketSize: BucketSize,
     requiredDeadline: Deadline,
     optionalDeadline: Deadline
@@ -141,8 +144,8 @@ private[scylladb] object MissingEventsSearch {
     MissingEventsSearch(
       found = List(event),
       from,
-      to = event.offset,
-      TimeBucket(event.offset, bucketSize),
+      to,
+      TimeBucket(to, bucketSize),
       required = lastKnown.map(last => pid -> (last + 1 until number).toSet).toMap,
       optional = if (lastKnown.isEmpty) Map(pid -> number) else Map.empty,
       positions = Map(pid -> TagPosition(number, event.offset)),
@@ -167,19 +170,18 @@ private[scylladb] object MissingEventsSearch {
     allMustExist: Boolean,
     waiting: List[TagViewRow],
     from: UUID,
+    to: UUID,
     query: UUID,
     bucketSize: BucketSize,
     requiredDeadline: Deadline,
     optionalDeadline: Deadline
   ): MissingEventsSearch = {
-    val lastOffset           = last.values.map(_.offset).reduce(TimeUuids.max)
     val (certain, uncertain) = last.partition { case (pid, _) => allMustExist || known.contains(pid) }
     MissingEventsSearch(
       waiting,
       from,
-      // the upper bound is exclusive, but the last event must be found too
-      to = Uuids.endOf(Uuids.unixTimestamp(lastOffset)),
-      TimeBucket(lastOffset, bucketSize),
+      to,
+      TimeBucket(to, bucketSize),
       required = certain.map { case (pid, position) =>
         pid -> (known.get(pid).fold(1L)(_.tagPidSequenceNr + 1) to position.tagPidSequenceNr).toSet
       } ++ uncertain.map { case (pid, position) => pid -> Set(position.tagPidSequenceNr) },

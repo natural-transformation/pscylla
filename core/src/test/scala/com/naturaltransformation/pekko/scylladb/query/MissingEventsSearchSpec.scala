@@ -53,7 +53,7 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
     requiredDeadline: Deadline = later,
     optionalDeadline: Deadline = later
   ): MissingEventsSearch =
-    MissingEventsSearch.before(event, lastKnown, from, Minute, requiredDeadline, optionalDeadline)
+    MissingEventsSearch.before(event, lastKnown, from, event.offset, Minute, requiredDeadline, optionalDeadline)
 
   private def delayed(
     last: Map[PersistenceId, TagPosition],
@@ -71,6 +71,7 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
       allMustExist,
       waiting,
       from,
+      to = last.values.map(_.offset).max(TimeUuids.ordering),
       query,
       Minute,
       requiredDeadline,
@@ -202,7 +203,7 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
     "depend on the deadline of the required events as long as there are any" in {
       val (required, optional) = (later, overdue)
       val last                 = Map("p" -> TagPosition(3, at(30)))
-      val search =
+      val search               =
         delayed(last, allMustExist = false, requiredDeadline = required, optionalDeadline = optional)
       search.outcome shouldBe None
       search.deadline shouldBe required
@@ -214,7 +215,7 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
 
     "depend on that deadline too when events turn out to be required" in {
       val (required, optional) = (later, overdue)
-      val search =
+      val search               =
         before(event("p", 4, seconds = 30), lastKnown = None, requiredDeadline = required, optionalDeadline = optional)
       val next = search.lookAt(event("p", 2, seconds = 10))
       next.outcome shouldBe None
@@ -243,12 +244,10 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
       delayed(Map("q" -> TagPosition(1, at(40))), allMustExist = false).optional shouldBe empty
     }
 
-    "start in the time bucket of the last event, and include that event" in {
+    "start in the time bucket of the last event" in {
       val search = delayed(Map("p" -> TagPosition(3, at(30)), "q" -> TagPosition(1, at(70))), known)
       search.bucket shouldBe bucket(1)
       search.previousBucket.map(_.bucket) shouldBe Some(bucket(0))
-      // the upper bound is exclusive
-      TimeUuids.ordering.gt(search.to, at(70)) shouldBe true
     }
 
     "go on where the query was, so that it doesn't skip any events" in {
@@ -257,9 +256,17 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
 
     "deliver all events in the order of their offsets, along with those that were waiting" in {
       val search = delayed(last, known, waiting = List(event("r", 1, seconds = 12), event("r", 2, seconds = 35)))
-      val found = List(event("q", 2, 40), event("p", 4, 30), event("q", 1, 10), event("p", 3, 20)).foldLeft(search)(_ lookAt _)
+      val found  =
+        List(event("q", 2, 40), event("p", 4, 30), event("q", 1, 10), event("p", 3, 20)).foldLeft(search)(_ lookAt _)
       found.outcome shouldBe Some(Finished)
       numbersOf(found.result) shouldBe List("q" -> 1, "r" -> 1, "p" -> 3, "p" -> 4, "r" -> 2, "q" -> 2)
+    }
+
+    // The persistent actor has moved to a node with a clock that is behind.
+    "deliver the events of a persistence id in the order of their numbers, also when their offsets are swapped" in {
+      val search = delayed(Map("p" -> TagPosition(4, at(20)), "q" -> TagPosition(1, at(20.5))), known)
+      val found  = List(event("p", 3, 21), event("q", 1, 20.5), event("p", 4, 20)).foldLeft(search)(_ lookAt _)
+      numbersOf(found.result) shouldBe List("p" -> 3, "q" -> 1, "p" -> 4)
     }
   }
 }

@@ -249,6 +249,15 @@ private[scylladb] final class EventsByTagStage(
       /** Missing events are not looked for before the start of the previous bucket, or before the start of the query. */
       private def startOfSearch: UUID = TimeUuids.max(Uuids.startOf(currentBucket.previous(1).key), start.offset)
 
+      /**
+       * The clock of the node that has written the missing events may be ahead. Then they can have a higher offset than
+       * the event after them. They are only looked for in the same bucket.
+       */
+      private def endOfSearch(offset: UUID): UUID = {
+        val endOfBucket = TimeBucket(offset, settings.bucketSize).next().key - 1
+        Uuids.endOf(math.min(Uuids.unixTimestamp(offset) + settings.eventualConsistency.toMillis, endOfBucket))
+      }
+
       private def searchBefore(event: TagViewRow, lastKnown: Option[TagPidSequenceNr], from: UUID): Unit =
         // events that may be before the offset of the query are not missing
         startSearch(missing = lastKnown.fold(0L)(event.tagPidSequenceNr - _ - 1)) {
@@ -256,6 +265,7 @@ private[scylladb] final class EventsByTagStage(
             event,
             lastKnown,
             from,
+            to = endOfSearch(event.offset),
             settings.bucketSize,
             requiredDeadline = Deadline.now + settings.eventsByTagGapTimeout,
             optionalDeadline = Deadline.now + settings.newPersistenceIdScanTimeout
@@ -383,6 +393,7 @@ private[scylladb] final class EventsByTagStage(
               allMustExist,
               waiting,
               from,
+              to = endOfSearch(delayed.values.map(_.offset).reduce(TimeUuids.max)),
               query = fromOffset,
               settings.bucketSize,
               requiredDeadline = Deadline.now + settings.eventsByTagGapTimeout,
