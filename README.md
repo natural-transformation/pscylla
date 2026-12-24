@@ -27,6 +27,13 @@ Add the dependency. It is not published yet, so run `sbt core/publishLocal` firs
 libraryDependencies += "com.natural-transformation" %% "pscylla" % "0.1.0-SNAPSHOT"
 ```
 
+If your application also uses `pekko-serialization-jackson`, add the next line too. The ScyllaDB driver brings Jackson 2.23,
+and the Scala module that comes with Pekko 2.0.0 refuses to work with it. Without this line the application does not start.
+
+```scala
+libraryDependencies += "com.fasterxml.jackson.module" %% "jackson-module-scala" % "2.23.0"
+```
+
 Configure the plugins and the driver in `application.conf`:
 
 ```hocon
