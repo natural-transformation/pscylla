@@ -12,6 +12,7 @@
 package com.naturaltransformation.pekko.scylladb.journal
 
 import java.lang.{Long => JLong}
+import java.time.Duration
 import java.util.UUID
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -131,9 +132,14 @@ private[scylladb] final class TagTables(
   def truncateAll(): Future[Done] =
     Future
       .traverse(List(statements.truncateTagViews, statements.truncateTagProgress, statements.truncateTagScanning))(
-        prepareAndExecute(_)
+        truncate
       )
       .map(_ => Done)
+
+  // The whole cluster takes part in this, so it needs much longer than the driver waits for other statements. Let ScyllaDB
+  // decide when to give up. That is after a minute by default (truncate_request_timeout_in_ms).
+  private def truncate(statement: String): Future[Done] =
+    session.prepare(statement).flatMap(ps => execute(ps.bind().setTimeout(Duration.ofMinutes(10))))
 
   private def bindEvent(
     ps: PreparedStatement,

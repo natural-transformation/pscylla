@@ -17,9 +17,11 @@ import scala.concurrent.{ExecutionContext, Future}
 import scala.util.{Failure, Success}
 
 import com.datastax.oss.driver.api.core.cql.Row
+import com.typesafe.config.ConfigValueFactory
 
 import com.naturaltransformation.pekko.scylladb.journal.{EventDeletion, SequenceNrs}
 import com.naturaltransformation.pekko.scylladb.reconciler.{Reconciliation, ReconciliationSettings}
+import com.naturaltransformation.pekko.scylladb.session.MissingTable
 import com.naturaltransformation.pekko.scylladb.snapshot.{SnapshotStatements, SnapshotTable}
 import com.naturaltransformation.pekko.scylladb.{FutureDone, PluginContext}
 
@@ -75,9 +77,15 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
   )
   private val snapshots          = new SnapshotTable(system, plugin.session, snapshotSettings)
   private val snapshotStatements = new SnapshotStatements(snapshotSettings)
-  private lazy val tags          = new Reconciliation(
+  // The settings of a second plugin are a copy of the default ones, and the copy still has the location of the default
+  // plugin. So use our own location, or else the events of the wrong plugin are deleted.
+  private lazy val tags = new Reconciliation(
     system,
-    new ReconciliationSettings(system.settings.config.getConfig(s"$pluginLocation.reconciler"))
+    new ReconciliationSettings(
+      system.settings.config
+        .getConfig(s"$pluginLocation.reconciler")
+        .withValue("plugin-location", ConfigValueFactory.fromAnyRef(pluginLocation))
+    )
   )
 
   if (dryRun)
@@ -110,7 +118,8 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
       plugin.session
         .select(ps.bind(persistenceId).setExecutionProfileName(snapshotSettings.readProfile))
         .zipWithIndex
-        .takeWhile { case (row, index) => row.getLong("timestamp") > keepAfterUnixTimestamp || index < snapshotsToKeep }
+        // Don't stop at the first one that is too old. The clocks of two nodes differ, so there can be a newer one before it.
+        .filter { case (row, index) => row.getLong("timestamp") > keepAfterUnixTimestamp || index < snapshotsToKeep }
         .map { case (row, _) => row }
         .runWith(Sink.lastOption)
         .flatMap(deleteBefore(persistenceId, _))
@@ -179,7 +188,7 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
   /** Delete all events related to one single `persistenceId`. Snapshots are not deleted. */
   def deleteAllEvents(persistenceId: String, neverUsePersistenceIdAgain: Boolean): Future[Done] =
     run(s"delete all events of [$persistenceId], never use it again [$neverUsePersistenceIdAgain]") {
-      events.deleteExisting(persistenceId, Long.MaxValue).flatMap { _ =>
+      events.deleteAll(persistenceId).flatMap { _ =>
         if (neverUsePersistenceIdAgain) events.forget(persistenceId) else FutureDone
       }
     }
@@ -193,7 +202,7 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
    * Events in `messages` (journal) table are not deleted and snapshots are not deleted.
    */
   def deleteAllTaggedEvents(persistenceId: String): Future[Done] =
-    tags.tagsForPersistenceId(persistenceId).flatMap { all =>
+    tagsOf(persistenceId).flatMap { all =>
       all.foldLeft(FutureDone) { (previous, tag) =>
         previous.flatMap { _ =>
           // This reads the whole tag, so the timeout for single operations doesn't make sense.
@@ -202,6 +211,12 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
           }
         }
       }
+    }
+
+  /** There are no tags if events by tag are switched off, and the tables for them don't exist. */
+  private def tagsOf(persistenceId: String): Future[Set[String]] =
+    tags.tagsForPersistenceId(persistenceId).recover {
+      case MissingTable() if !plugin.settings.eventsByTagSettings.eventsByTagEnabled => Set.empty
     }
 
   /**

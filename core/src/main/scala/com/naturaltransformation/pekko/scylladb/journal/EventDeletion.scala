@@ -18,7 +18,7 @@ import scala.concurrent.{ExecutionContext, Future}
 import com.datastax.oss.driver.api.core.cql.Statement
 
 import com.naturaltransformation.pekko.scylladb.journal.Partitions.partitionNr
-import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
+import com.naturaltransformation.pekko.scylladb.session.{MissingTable, ScyllaSession}
 import com.naturaltransformation.pekko.scylladb.{FutureDone, FutureUnit}
 
 import org.apache.pekko.Done
@@ -66,14 +66,34 @@ private[scylladb] final class EventDeletion(
       } yield ()
     }
 
+  /**
+   * Deletes all events, also the rows of events that are already marked as deleted. An earlier attempt might have failed
+   * after it had marked them.
+   */
+  def deleteAll(persistenceId: String): Future[Unit] =
+    ifSupported {
+      for {
+        deletedTo <- sequenceNrs.deletedTo(persistenceId)
+        highest   <- sequenceNrs.highest(persistenceId, deletedTo)
+        _         <- markDeleted(persistenceId, deletedTo, highest)
+        _         <- deleteRows(persistenceId, deletedTo = 0L, highest)
+      } yield ()
+    }
+
   /** Removes what is left of a persistence id after its events have been deleted. It must not be used again. */
-  def forget(persistenceId: String): Future[Done] =
+  def forget(persistenceId: String): Future[Done] = {
+    def delete(statement: String): Future[Done] =
+      session.prepare(statement).flatMap(ps => execute(ps.bind(persistenceId)))
+
     for {
-      deleteDeletedTo             <- session.prepare(statements.deleteDeletedTo)
-      _                           <- execute(deleteDeletedTo.bind(persistenceId))
-      deleteFromAllPersistenceIds <- session.prepare(statements.deleteFromAllPersistenceIds)
-      _                           <- execute(deleteFromAllPersistenceIds.bind(persistenceId))
+      _ <- delete(statements.deleteDeletedTo)
+      _ <- delete(statements.deleteFromAllPersistenceIds).recover {
+             case MissingTable() if !settings.supportAllPersistenceIds => Done
+           }
+      // The journal writes this for all events, also for those without tags.
+      _ <- delete(statements.deleteTagScanning).recover { case MissingTable() => Done }
     } yield Done
+  }
 
   private def ifSupported(delete: => Future[Unit]): Future[Unit] =
     if (settings.supportDeletes) delete
