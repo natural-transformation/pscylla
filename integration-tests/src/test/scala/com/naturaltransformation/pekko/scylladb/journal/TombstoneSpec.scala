@@ -18,10 +18,10 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import scala.jdk.CollectionConverters._
 
-import com.datastax.oss.driver.api.core.cql.{ BatchStatement, BatchType }
+import com.datastax.oss.driver.api.core.cql.{BatchStatement, BatchType}
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
-import com.naturaltransformation.pekko.scylladb.{ ScyllaDb, ScyllaSpec }
+import com.naturaltransformation.pekko.scylladb.{ScyllaDb, ScyllaSpec}
 
 /**
  * ScyllaDB returns empty pages when it reads many tombstones, although there are more rows after them. The limit is 10000
@@ -30,8 +30,7 @@ import com.naturaltransformation.pekko.scylladb.{ ScyllaDb, ScyllaSpec }
  * The tombstones must not be collected by the server during the test. That is why the garbage collection mode is timeout.
  * On a cluster with several replicas they are kept anyway, at least until the table is repaired.
  */
-class TombstoneSpec
-    extends ScyllaSpec("""
+class TombstoneSpec extends ScyllaSpec("""
       pekko.persistence.scylladb.journal {
         tombstone-gc-mode = timeout
         target-partition-size = 100
@@ -43,7 +42,8 @@ class TombstoneSpec
   /** Deletes rows that don't exist, one by one. Every delete leaves a tombstone. */
   private def writeTombstones(pid: String, partition: Long, from: Long): Unit = {
     val delete = ScyllaDb.session.prepare(
-      s"DELETE FROM $keyspace.messages WHERE persistence_id = ? AND partition_nr = ? AND sequence_nr = ? AND timestamp = ?")
+      s"DELETE FROM $keyspace.messages WHERE persistence_id = ? AND partition_nr = ? AND sequence_nr = ? AND timestamp = ?"
+    )
     (from until from + tombstones)
       .map(nr => delete.bind(pid, Long.box(partition), Long.box(nr), Uuids.timeBased()))
       .grouped(500)
@@ -59,7 +59,7 @@ class TombstoneSpec
   "A partition with many tombstones" must {
 
     "not hide the events after them from a recovery" in {
-      val pid = newPid()
+      val pid    = newPid()
       val entity = start(pid)
       persist(entity, "a", "b", "c")
       stop(entity)
@@ -72,7 +72,7 @@ class TombstoneSpec
     }
 
     "not keep a recovery busy forever when the next partition has nothing else" in {
-      val pid = newPid()
+      val pid    = newPid()
       val entity = start(pid)
       persist(entity, (1 to 100).map(n => s"e-$n"): _*)
       stop(entity)
@@ -86,7 +86,7 @@ class TombstoneSpec
     }
 
     "not hide the highest sequence number" in {
-      val pid = newPid()
+      val pid    = newPid()
       val entity = start(pid)
       persist(entity, (1 to 5).map(n => s"e-$n"): _*)
       stop(entity)

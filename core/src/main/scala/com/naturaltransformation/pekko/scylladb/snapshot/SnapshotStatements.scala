@@ -25,7 +25,10 @@ private[scylladb] final class SnapshotStatements(settings: SnapshotSettings) {
        |  meta_ser_id, meta_ser_manifest, meta)
        |VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""".stripMargin
 
-  def selectSnapshot: String = s"SELECT * FROM $table WHERE persistence_id = ? AND sequence_nr = ?"
+  // Only read the columns that are used. Tables of Pekko Persistence Cassandra can have more of them.
+  def selectSnapshot: String =
+    s"""SELECT persistence_id, sequence_nr, ser_id, ser_manifest, snapshot_data, meta_ser_id, meta_ser_manifest, meta
+       |FROM $table WHERE persistence_id = ? AND sequence_nr = ?""".stripMargin
 
   /** The rows are ordered by sequence number, the highest first. */
   def selectMetadata: String =

@@ -20,6 +20,11 @@ private[scylladb] final class JournalStatements(settings: PluginSettings) {
   private val schema = new JournalSchema(settings)
   import schema._
 
+  // Only read the columns that are used. Tables of Pekko Persistence Cassandra can have more of them.
+  private val eventColumns =
+    """persistence_id, sequence_nr, timestamp, writer_uuid, ser_id, ser_manifest, event_manifest, event,
+      |  meta_ser_id, meta_ser_manifest, meta""".stripMargin
+
   // ---- messages ----
 
   // Leave the meta columns and the tags unset when an event has none. That writes nothing, not even a tombstone.
@@ -35,7 +40,7 @@ private[scylladb] final class JournalStatements(settings: PluginSettings) {
        |WHERE persistence_id = ? AND partition_nr = ? AND sequence_nr >= 0 AND sequence_nr <= ?""".stripMargin
 
   def selectMessages: String =
-    s"""SELECT * FROM $messages
+    s"""SELECT $eventColumns, partition_nr, tags FROM $messages
        |WHERE persistence_id = ? AND partition_nr = ? AND sequence_nr >= ? AND sequence_nr <= ?""".stripMargin
 
   def selectHighestSequenceNr: String =
@@ -89,7 +94,7 @@ private[scylladb] final class JournalStatements(settings: PluginSettings) {
        |  AND tag_pid_sequence_nr = ?""".stripMargin
 
   def selectEventsByTag: String =
-    s"""SELECT * FROM $tagViews
+    s"""SELECT $eventColumns, tag_pid_sequence_nr FROM $tagViews
        |WHERE tag_name = ? AND timebucket = ? AND timestamp > ? AND timestamp < ?
        |ORDER BY timestamp ASC""".stripMargin
 
@@ -105,7 +110,8 @@ private[scylladb] final class JournalStatements(settings: PluginSettings) {
     s"""INSERT INTO $tagWriteProgress (persistence_id, tag, sequence_nr, tag_pid_sequence_nr, offset)
        |VALUES (?, ?, ?, ?, ?)""".stripMargin
 
-  def selectTagProgressForPersistenceId: String = s"SELECT * FROM $tagWriteProgress WHERE persistence_id = ?"
+  def selectTagProgressForPersistenceId: String =
+    s"SELECT tag, sequence_nr, tag_pid_sequence_nr FROM $tagWriteProgress WHERE persistence_id = ?"
 
   /** Reads the whole table, see `selectDistinctPersistenceIds`. */
   def selectAllTags: String = s"SELECT tag FROM $tagWriteProgress BYPASS CACHE"

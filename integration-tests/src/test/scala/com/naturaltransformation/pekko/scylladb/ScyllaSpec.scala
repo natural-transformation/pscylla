@@ -21,21 +21,21 @@ import java.util.concurrent.atomic.AtomicInteger
 import scala.concurrent.duration._
 import scala.jdk.CollectionConverters._
 
-import com.datastax.oss.driver.api.core.cql.{ Row, SimpleStatement }
+import com.datastax.oss.driver.api.core.cql.{Row, SimpleStatement}
 import com.typesafe.config.ConfigFactory
 
 import com.naturaltransformation.pekko.scylladb.query.scaladsl.ScyllaReadJournal
 
-import org.apache.pekko.actor.{ ActorRef, ActorSystem, PoisonPill }
+import org.apache.pekko.actor.{ActorRef, ActorSystem, PoisonPill}
 import org.apache.pekko.persistence.Recovery
-import org.apache.pekko.persistence.query.{ NoOffset, PersistenceQuery }
+import org.apache.pekko.persistence.query.{NoOffset, PersistenceQuery}
 import org.apache.pekko.stream.scaladsl.Sink
-import org.apache.pekko.testkit.{ ImplicitSender, TestKitBase }
+import org.apache.pekko.testkit.{ImplicitSender, TestKitBase}
 
 import org.scalatest.BeforeAndAfterAll
-import org.scalatest.concurrent.{ Eventually, ScalaFutures }
+import org.scalatest.concurrent.{Eventually, ScalaFutures}
 import org.scalatest.matchers.should.Matchers
-import org.scalatest.time.{ Millis, Seconds, Span }
+import org.scalatest.time.{Millis, Seconds, Span}
 import org.scalatest.wordspec.AnyWordSpecLike
 
 /**
@@ -74,7 +74,8 @@ abstract class ScyllaSpec(overrides: String = "")
         .parseString(moreOverrides)
         .withFallback(ConfigFactory.parseString(overrides))
         .withFallback(TestConfig.forKeyspace(keyspace))
-        .withFallback(ConfigFactory.load()))
+        .withFallback(ConfigFactory.load())
+    )
 
   override protected def beforeAll(): Unit = {
     super.beforeAll()
@@ -129,7 +130,7 @@ abstract class ScyllaSpec(overrides: String = "")
   /** What a persistent actor sees when it starts. */
   def recover(pid: String, recovery: Recovery = Recovery()): TestEntity.State = {
     val entity = start(pid, recovery)
-    val state = stateOf(entity)
+    val state  = stateOf(entity)
     stop(entity)
     state
   }

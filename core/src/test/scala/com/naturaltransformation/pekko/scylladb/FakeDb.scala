@@ -16,12 +16,12 @@
 
 package com.naturaltransformation.pekko.scylladb
 
-import java.lang.reflect.{ InvocationHandler, Method, Proxy }
-import java.util.concurrent.{ CompletableFuture, CompletionStage }
+import java.lang.reflect.{InvocationHandler, Method, Proxy}
+import java.util.concurrent.{CompletableFuture, CompletionStage}
 
 import scala.jdk.CollectionConverters._
 
-import com.datastax.oss.driver.api.core.cql.{ AsyncResultSet, ColumnDefinitions, ExecutionInfo, Row }
+import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, ColumnDefinitions, ExecutionInfo, Row}
 
 /**
  * Rows and pages without a database.
@@ -33,13 +33,13 @@ object FakeDb {
 
   /** A row with the given columns. Only the getters by column name work. */
   def row(columns: (String, Any)*): Row = {
-    val values = columns.toMap
+    val values                     = columns.toMap
     val handler: InvocationHandler = (_: Any, method: Method, args: Array[AnyRef]) =>
       method.getName match {
-        case "toString" => values.toString
-        case "hashCode" => Int.box(values.hashCode)
-        case "equals"   => Boolean.box(false)
-        case "isNull"   => Boolean.box(values.get(args(0).toString).forall(_ == null))
+        case "toString"                                         => values.toString
+        case "hashCode"                                         => Int.box(values.hashCode)
+        case "equals"                                           => Boolean.box(false)
+        case "isNull"                                           => Boolean.box(values.get(args(0).toString).forall(_ == null))
         case getter if getter.startsWith("get") && args != null =>
           values.getOrElse(args(0).toString, null) match {
             case null if getter == "getLong" => Long.box(0L)
@@ -67,22 +67,22 @@ object FakeDb {
 
     private val iterator: java.util.Iterator[Row] = new java.util.Iterator[Row] {
       override def hasNext: Boolean = left.nonEmpty
-      override def next(): Row = {
+      override def next(): Row      = {
         val row = left.head
         left = left.tail
         row
       }
     }
 
-    override def remaining(): Int = left.size
-    override def currentPage(): java.lang.Iterable[Row] = () => iterator
-    override def hasMorePages: Boolean = others.nonEmpty
+    override def remaining(): Int                                 = left.size
+    override def currentPage(): java.lang.Iterable[Row]           = () => iterator
+    override def hasMorePages: Boolean                            = others.nonEmpty
     override def fetchNextPage(): CompletionStage[AsyncResultSet] = others match {
       case next :: rest => CompletableFuture.completedFuture(new FakePages(next, rest))
       case Nil          => throw new IllegalStateException("No next page. Use hasMorePages before calling this method.")
     }
-    override def wasApplied(): Boolean = true
+    override def wasApplied(): Boolean                   = true
     override def getColumnDefinitions: ColumnDefinitions = throw new UnsupportedOperationException
-    override def getExecutionInfo: ExecutionInfo = throw new UnsupportedOperationException
+    override def getExecutionInfo: ExecutionInfo         = throw new UnsupportedOperationException
   }
 }

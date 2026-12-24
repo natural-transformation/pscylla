@@ -24,7 +24,7 @@ import com.typesafe.config.ConfigFactory
 
 import org.apache.pekko.NotUsed
 import org.apache.pekko.actor.ActorSystem
-import org.apache.pekko.stream.scaladsl.{ Sink, Source }
+import org.apache.pekko.stream.scaladsl.{Sink, Source}
 import org.apache.pekko.stream.testkit.scaladsl.TestSink
 import org.apache.pekko.testkit.TestKit
 
@@ -51,19 +51,31 @@ class EventsByPersistenceIdStageSpec
       ConfigFactory
         .parseString(overrides)
         .withFallback(ConfigFactory.parseString("query.events-by-persistence-id-gap-timeout = 1s"))
-        .withFallback(ConfigFactory.load().getConfig("pekko.persistence.scylladb")))
+        .withFallback(ConfigFactory.load().getConfig("pekko.persistence.scylladb"))
+    )
 
   private def events(
-      messages: EventsReader,
-      partitionSize: Long,
-      from: Long = 0,
-      to: Long = Long.MaxValue,
-      max: Long = Long.MaxValue,
-      refreshInterval: Option[FiniteDuration] = None,
-      overrides: String = ""): Source[Long, NotUsed] =
+    messages: EventsReader,
+    partitionSize: Long,
+    from: Long = 0,
+    to: Long = Long.MaxValue,
+    max: Long = Long.MaxValue,
+    refreshInterval: Option[FiniteDuration] = None,
+    overrides: String = ""
+  ): Source[Long, NotUsed] =
     Source
       .fromGraph(
-        new EventsByPersistenceIdStage("p", from, to, max, refreshInterval, messages, partitionSize, settings(overrides)))
+        new EventsByPersistenceIdStage(
+          "p",
+          from,
+          to,
+          max,
+          refreshInterval,
+          messages,
+          partitionSize,
+          settings(overrides)
+        )
+      )
       .map(_.getLong("sequence_nr"))
 
   private def all(source: Source[Long, NotUsed]): Seq[Long] = Await.result(source.runWith(Sink.seq), 10.seconds)
@@ -71,8 +83,8 @@ class EventsByPersistenceIdStageSpec
   /** Cuts rows into pages at random places. Pages can be empty, also the first and the last ones. */
   private val cuts: Gen[Seq[Row] => List[Seq[Row]]] =
     Gen.listOf(Gen.choose(0, 4)).map { sizes => (rows: Seq[Row]) =>
-      val (pages, rest) = sizes.foldLeft((List.empty[Seq[Row]], rows)) {
-        case ((done, left), size) => (done :+ left.take(size), left.drop(size))
+      val (pages, rest) = sizes.foldLeft((List.empty[Seq[Row]], rows)) { case ((done, left), size) =>
+        (done :+ left.take(size), left.drop(size))
       }
       pages :+ rest
     }
@@ -80,7 +92,7 @@ class EventsByPersistenceIdStageSpec
   /** Partition size, and sizes of the writes. The journal refuses writes that span three partitions. */
   private val journals: Gen[(Int, List[Int])] = for {
     partitionSize <- Gen.choose(1, 6)
-    writes <- Gen.listOf(Gen.choose(1, partitionSize))
+    writes        <- Gen.listOf(Gen.choose(1, partitionSize))
   } yield (partitionSize, writes)
 
   "A query for current events" must {
@@ -88,8 +100,8 @@ class EventsByPersistenceIdStageSpec
     "emit every event once and in order, for any layout of partitions and pages" in {
       forAll(journals, cuts, Gen.choose(0L, 20L), Gen.choose(0L, 40L), Gen.choose(0L, 20L), Gen.choose(0L, 30L)) {
         case ((partitionSize, writes), cut, from, to, deletedTo, max) =>
-          val stored = FakeMessages.written(writes, partitionSize)
-          val deleted = math.min(deletedTo, stored.size)
+          val stored   = FakeMessages.written(writes, partitionSize)
+          val deleted  = math.min(deletedTo, stored.size)
           val messages = new FakeMessages(stored.filter(_.sequenceNr > deleted), deleted, cut)
           val expected = stored.map(_.sequenceNr).filter(nr => nr > deleted && nr >= from && nr <= to).take(max.toInt)
 
@@ -103,21 +115,22 @@ class EventsByPersistenceIdStageSpec
       // This is what ScyllaDB returns when a partition is full of tombstones.
       val messages = new FakeMessages(
         List(FakeEvent(1, 0), FakeEvent(2, 0)),
-        cut = rows => if (rows.isEmpty) List(Nil, Nil, Nil) else List(rows))
+        cut = rows => if (rows.isEmpty) List(Nil, Nil, Nil) else List(rows)
+      )
       all(events(messages, partitionSize = 2)) shouldBe List(1, 2)
       messages.queries should be <= 4
     }
 
     "fail when an event stays missing" in {
       val messages = new FakeMessages(List(FakeEvent(1, 0), FakeEvent(3, 0)))
-      val failure = intercept[IllegalStateException](all(events(messages, partitionSize = 10)))
+      val failure  = intercept[IllegalStateException](all(events(messages, partitionSize = 10)))
       failure.getMessage should include("Sequence number [2] still missing")
       failure.getMessage should include("saw unexpected seqNr [3]")
     }
 
     "find an event that arrives late, also when it is the first one of a partition" in {
       val messages = new FakeMessages(List(FakeEvent(1, 0), FakeEvent(2, 0), FakeEvent(4, 1)))
-      val probe = events(messages, partitionSize = 2).runWith(TestSink[Long]())
+      val probe    = events(messages, partitionSize = 2).runWith(TestSink[Long]())
       probe.request(10).expectNext(1L, 2L)
       probe.expectNoMessage(100.millis)
       messages.add(FakeEvent(3, 1))
@@ -130,7 +143,7 @@ class EventsByPersistenceIdStageSpec
     }
 
     "skip gaps and missing partitions when that is allowed" in {
-      val messages = new FakeMessages(List(FakeEvent(1, 0), FakeEvent(3, 0), FakeEvent(21, 4), FakeEvent(25, 4)))
+      val messages  = new FakeMessages(List(FakeEvent(1, 0), FakeEvent(3, 0), FakeEvent(21, 4), FakeEvent(25, 4)))
       val allowGaps = "query.gap-free-sequence-numbers = off"
       all(events(messages, partitionSize = 5, overrides = allowGaps)) shouldBe List(1, 3, 21, 25)
     }
@@ -140,7 +153,7 @@ class EventsByPersistenceIdStageSpec
 
     "emit events that are written later, in the same partition and in later ones" in {
       val messages = new FakeMessages(List(FakeEvent(1, 0)))
-      val probe = events(messages, partitionSize = 2, refreshInterval = Some(20.millis)).runWith(TestSink[Long]())
+      val probe    = events(messages, partitionSize = 2, refreshInterval = Some(20.millis)).runWith(TestSink[Long]())
       probe.request(10).expectNext(1L)
       messages.add(FakeEvent(2, 0))
       probe.expectNext(2L)
@@ -152,11 +165,12 @@ class EventsByPersistenceIdStageSpec
 
     "not complete at the end of the events, also when gaps are allowed" in {
       val messages = new FakeMessages(List(FakeEvent(1, 0)))
-      val probe = events(
+      val probe    = events(
         messages,
         partitionSize = 2,
         refreshInterval = Some(20.millis),
-        overrides = "query.gap-free-sequence-numbers = off").runWith(TestSink[Long]())
+        overrides = "query.gap-free-sequence-numbers = off"
+      ).runWith(TestSink[Long]())
       probe.request(10).expectNext(1L)
       probe.expectNoMessage(200.millis)
       messages.add(FakeEvent(2, 0))
@@ -166,7 +180,7 @@ class EventsByPersistenceIdStageSpec
 
     "complete when it has reached the last sequence number that is wanted" in {
       val messages = new FakeMessages(List(FakeEvent(1, 0)))
-      val probe =
+      val probe    =
         events(messages, partitionSize = 2, to = 2, refreshInterval = Some(20.millis)).runWith(TestSink[Long]())
       probe.request(10).expectNext(1L)
       messages.add(FakeEvent(2, 0))

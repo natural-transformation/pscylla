@@ -16,7 +16,7 @@
 
 package com.naturaltransformation.pekko.scylladb
 
-import org.apache.pekko.actor.{ ActorLogging, ActorRef, Props }
+import org.apache.pekko.actor.{ActorLogging, ActorRef, Props}
 import org.apache.pekko.persistence._
 import org.apache.pekko.persistence.journal.Tagged
 
@@ -63,7 +63,7 @@ class TestEntity(override val persistenceId: String, override val recovery: Reco
     with ActorLogging {
   import TestEntity._
 
-  private var events = Vector.empty[Any]
+  private var events   = Vector.empty[Any]
   private var replayed = 0
 
   private def untagged(event: Any): Any = event match {
@@ -83,8 +83,8 @@ class TestEntity(override val persistenceId: String, override val recovery: Reco
 
   /** @param requester who gets the answer of the snapshot store or the journal */
   private def receiveCommandFrom(requester: Option[ActorRef]): Receive = {
-    case Persist(Nil)              => sender() ! Persisted
-    case Persist(event +: rest)    =>
+    case Persist(Nil)           => sender() ! Persisted
+    case Persist(event +: rest) =>
       persist(event) { persisted =>
         events :+= untagged(persisted)
         self.forward(Persist(rest))

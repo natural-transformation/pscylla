@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import scala.concurrent.Future
 
-import com.datastax.oss.driver.api.core.cql.{ AsyncResultSet, Row }
+import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, Row}
 
 import com.naturaltransformation.pekko.scylladb.FakeDb
 import com.naturaltransformation.pekko.scylladb.journal.Partitions.partitionNr
@@ -39,7 +39,7 @@ class FakeMessages(events: Seq[FakeEvent], deleted: Long = 0, cut: Seq[Row] => L
     extends EventsReader {
 
   @volatile private var stored: Seq[FakeEvent] = events
-  private val queryCount = new AtomicInteger
+  private val queryCount                       = new AtomicInteger
 
   def add(event: FakeEvent): Unit = synchronized { stored = stored :+ event }
 
@@ -69,11 +69,10 @@ object FakeMessages {
   /** Stores writes of the given sizes in the same way as the journal: all events go to the partition of the last one. */
   def written(writeSizes: Seq[Int], partitionSize: Long): Seq[FakeEvent] =
     writeSizes
-      .foldLeft((Vector.empty[FakeEvent], 1L)) {
-        case ((events, first), size) =>
-          val last = first + size - 1
-          val partition = partitionNr(last, partitionSize)
-          (events ++ (first to last).map(FakeEvent(_, partition)), last + 1)
+      .foldLeft((Vector.empty[FakeEvent], 1L)) { case ((events, first), size) =>
+        val last      = first + size - 1
+        val partition = partitionNr(last, partitionSize)
+        (events ++ (first to last).map(FakeEvent(_, partition)), last + 1)
       }
       ._1
 }
