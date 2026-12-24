@@ -103,6 +103,9 @@ private[scylladb] final class EventsByTagStage(
       private var known                               = KnownPositions(start.positions, now())
       private var search: Option[MissingEventsSearch] = None
 
+      // Events have been announced when a query was in progress. That one may have read the database before they came.
+      private var announced = false
+
       private var backTrackInProgress = false
       private var nextLongBackTrack   = settings.backtrack.longInterval.map(Deadline.now + _)
 
@@ -128,6 +131,7 @@ private[scylladb] final class EventsByTagStage(
       override protected def onTimer(timerKey: Any): Unit = timerKey match {
         case Poll | OneOffPoll | TagNotification(_) =>
           if (state == Idle) search.fold(query())(continueSearch)
+          else announced = announced || timerKey.isInstanceOf[TagNotification]
         case Cleanup   => settings.cleanUpPersistenceIds.foreach(age => known = known.withoutOlderThan(age, now()))
         case BackTrack => backTrack()
         case other     => throw new IllegalStateException("Unexpected timerKey: " + other)
@@ -144,6 +148,7 @@ private[scylladb] final class EventsByTagStage(
       }
 
       private def query(): Unit = {
+        announced = false
         toOffset = currentToOffset()
         verbose(s"Query $currentBucket from ${formatOffset(fromOffset)} to ${formatOffset(toOffset)}")
         readPage(reader.events(tag, currentBucket, fromOffset, toOffset))
@@ -240,6 +245,7 @@ private[scylladb] final class EventsByTagStage(
             log.debug("[{}] Current query finished and has passed the eventual consistency delay, ending.", tag)
             completeStage()
           case None if refreshInterval.isEmpty => scheduleOnce(OneOffPoll, settings.eventualConsistency)
+          case None if announced               => query()
           case None                            => // wait for the next poll
         }
       }
@@ -365,8 +371,11 @@ private[scylladb] final class EventsByTagStage(
           }
         }
 
-      /** Whether the first event of an unknown persistence id must have number 1. */
-      private def allMustExist: Boolean = !start.usingOffset
+      /**
+       * Whether the first event of an unknown persistence id must have number 1. Events of a forgotten persistence id
+       * have been delivered long ago. They may be too old to be found.
+       */
+      private def allMustExist: Boolean = !start.usingOffset && !known.anyForgotten
 
       private def searchDelayed(positions: Map[PersistenceId, TagPosition], scannedFrom: UUID): Unit = {
         val delayed = known.notSeen(positions)
@@ -382,7 +391,7 @@ private[scylladb] final class EventsByTagStage(
             known.get(pid) match {
               case Some(last)           => position.tagPidSequenceNr - last.tagPidSequenceNr
               case None if allMustExist => position.tagPidSequenceNr
-              // the events before this one may be before the offset of the query
+              // the events before this one may be before the offset of the query, or too old
               case None => 1L
             }
           }
