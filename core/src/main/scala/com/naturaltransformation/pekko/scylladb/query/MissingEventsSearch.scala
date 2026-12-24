@@ -91,8 +91,8 @@ private[scylladb] final case class MissingEventsSearch(
   def deadline: Deadline = if (required.isEmpty) optionalDeadline else requiredDeadline
 
   /**
-   * The events to deliver, in the order of their offsets. But those of one persistence id are always in the order of their
-   * numbers, also when the clocks of the nodes that have written them are different.
+   * The events to deliver, in the order of their offsets. But those of one persistence id are always in the order of
+   * their numbers, also when the clocks of the nodes that have written them are different.
    */
   def result: List[TagViewRow] = {
     val byOffset = found.sortBy(_.offset)(TimeUuids.ordering)
@@ -128,8 +128,8 @@ private[scylladb] object MissingEventsSearch {
   /**
    * Searches for the events before `event`, which is delivered after them.
    *
-   * @param lastKnown number of the last event that the query has seen of the persistence id. If there is none, then it is
-   *                  not certain that earlier events exist.
+   * @param lastKnown number of the last event that the query has seen of the persistence id. If there is none, then it
+   *                  is not certain that earlier events exist.
    */
   def before(
     event: TagViewRow,

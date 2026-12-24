@@ -30,7 +30,7 @@ import com.naturaltransformation.pekko.scylladb._
 import com.naturaltransformation.pekko.scylladb.journal.TagWriters._
 
 import org.apache.pekko.Done
-import org.apache.pekko.actor.{ActorRef, ActorSystem, Identify}
+import org.apache.pekko.actor.{ActorSystem, Identify}
 import org.apache.pekko.pattern
 import org.apache.pekko.pattern.ask
 import org.apache.pekko.testkit.{TestActors, TestKit}
@@ -43,8 +43,8 @@ import org.scalatest.wordspec.AnyWordSpecLike
 /**
  * Persistent actors stop and start again on two nodes, while writes fail now and then.
  *
- * Whatever happens, the tag_views table must get every event, with numbers that have no gaps. Queries by tag don't deliver
- * an event with a number that has been used before.
+ * Whatever happens, the tag_views table must get every event, with numbers that have no gaps. Queries by tag don't
+ * deliver an event with a number that has been used before.
  */
 class TagWritersRestartSpec
     extends TestKit(ActorSystem("TagWritersRestartSpec", ConfigFactory.parseString("pekko.loglevel = OFF")))
@@ -59,8 +59,8 @@ class TagWritersRestartSpec
   private val allTags = List("red", "green", "blue")
 
   /**
-   * The tables. They work most of the time. In between there are periods in which writes fail. A failed write may have been
-   * stored or not.
+   * The tables. They work most of the time. In between there are periods in which writes fail. A failed write may have
+   * been stored or not.
    */
   private class Database {
     private val clock                                                            = new AtomicLong
@@ -209,12 +209,12 @@ class TagWritersRestartSpec
         _        = db.log(pid, s"starts on node $number with $progress")
         _       <- node ? SetTagProgress(pid, progress)
         _       <- write(db.missing(pid, progress))
-        _       <- (1 to writes).foldLeft(Future.unit: Future[Any])((last, _) => last.flatMap(_ => write(db.persist(pid))))
+        _       <- (1 to writes).foldLeft[Future[Any]](Future.unit)((last, _) => last.flatMap(_ => write(db.persist(pid))))
       } yield ()
-      // The next life starts when the writes of this one have ended. Normally that is the case, because a write is faster
-      // than a restart. Otherwise the recovery writes the last events again, which moves their progress back for a short
-      // time. When it stops at that moment, a number can still be used twice after the other node has saved its scanning
-      // position. By default that takes at least 30 seconds, but only 50 ms here.
+      // The next life starts when the writes of this one have ended. Normally that is the case, because a write is
+      // faster than a restart. Otherwise the recovery writes the last events again, which moves their progress back for
+      // a short time. When it stops at that moment, a number can still be used twice after the other node has saved its
+      // scanning position. By default that takes at least 30 seconds, but only 50 ms here.
       for {
         _ <- life.recover { case _ => () }
         _ <- pattern.gracefulStop(persistentActor, 30.seconds)

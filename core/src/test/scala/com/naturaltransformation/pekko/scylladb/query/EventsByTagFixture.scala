@@ -102,7 +102,7 @@ abstract class EventsByTagFixture(name: String)
     overrides: String = ""
   ): Source[Event, NotUsed] = query(views, from, known, live = true, overrides)
 
-  /** @param from starts ten time buckets ago if it is None, and expects that every persistence id starts with number 1 */
+  /** @param from without it the query starts ten time buckets ago, and wants all events of every persistence id */
   private def query(
     views: TagViewReader,
     from: Option[UUID],

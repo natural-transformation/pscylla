@@ -77,8 +77,10 @@ class AllPersistenceIdsStageSpec
     def live: Source[String, NotUsed] = Source.fromGraph(new AllPersistenceIdsStage(Some(20.millis), () => query()))
   }
 
-  private def table(first: Seq[Row], others: Seq[Row]*): Table =
-    new Table(Future.successful(FakeDb.pages(first, others: _*)))
+  private def pages(first: Seq[Row], others: Seq[Row]*): Future[AsyncResultSet] =
+    Future.successful(FakeDb.pages(first, others: _*))
+
+  private def table(first: Seq[Row], others: Seq[Row]*): Table = new Table(pages(first, others: _*))
 
   "A query for current persistence ids" must {
 
@@ -126,7 +128,7 @@ class AllPersistenceIdsStageSpec
 
     "emit new ids, and not complete" in {
       @volatile var stored = Seq("a", "b")
-      val table            = new Table(Future.successful(FakeDb.pages(rows(stored: _*).take(1), Nil, rows(stored: _*).drop(1))))
+      val table            = new Table(pages(rows(stored.take(1): _*), Nil, rows(stored.drop(1): _*)))
       val ids              = table.live.runWith(TestSink[String]()).request(10).expectNext("a", "b")
       ids.expectNoMessage(100.millis)
       // there is no order, so new ones can be anywhere
@@ -159,7 +161,7 @@ class AllPersistenceIdsStageSpec
 
     "fail when a later query fails" in {
       @volatile var available = true
-      val table               = new Table(if (available) Future.successful(FakeDb.pages(rows("a"))) else Future.failed(NoReplicas))
+      val table               = new Table(if (available) pages(rows("a")) else Future.failed(NoReplicas))
       val ids                 = table.live.runWith(TestSink[String]()).request(10).expectNext("a")
       available = false
       ids.expectError(NoReplicas)

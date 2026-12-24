@@ -48,7 +48,7 @@ class EventsByTagRandomDelaysSpec extends EventsByTagFixture("EventsByTagRandomD
     }
   """
 
-  /** The events of up to five persistence ids. Some of them are visible when the query starts, and others arrive later. */
+  /** The events of up to five persistence ids. Some are visible when the query starts, and others arrive later. */
   private class Scenario {
     private val end = currentTime() - 1000
 

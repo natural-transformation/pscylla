@@ -22,7 +22,6 @@ import com.naturaltransformation.pekko.scylladb.journal.TagWriter._
 import com.naturaltransformation.pekko.scylladb.journal.TagWriters.ActorNotRunning
 
 import org.apache.pekko.Done
-import org.apache.pekko.testkit.TestProbe
 
 /** What a tag writer remembers about persistence ids, and when it stops. */
 class TagWriterStateSpec extends TagWriterFixture {
