@@ -24,8 +24,12 @@ import com.naturaltransformation.pekko.scylladb.PersistenceId
  * INTERNAL API: the last event of each persistence id that a query of a tag has seen.
  *
  * @param entries the position of that event, and when it has been seen (as unix timestamp)
+ * @param anyForgotten whether persistence ids have been forgotten. Then an unknown one may have had events before.
  */
-private[query] final case class KnownPositions(entries: Map[PersistenceId, (TagPosition, Long)]) {
+private[query] final case class KnownPositions(
+  entries: Map[PersistenceId, (TagPosition, Long)],
+  anyForgotten: Boolean = false
+) {
 
   def get(persistenceId: PersistenceId): Option[TagPosition] = entries.get(persistenceId).map(_._1)
 
@@ -40,8 +44,10 @@ private[query] final case class KnownPositions(entries: Map[PersistenceId, (TagP
     positions.filter { case (pid, position) => get(pid).forall(_.tagPidSequenceNr < position.tagPidSequenceNr) }
 
   /** Forgets persistence ids that had no event for a while, to not use more and more memory. */
-  def withoutOlderThan(age: FiniteDuration, now: Long): KnownPositions =
-    copy(entries.filter { case (_, (_, seen)) => now - seen <= age.toMillis })
+  def withoutOlderThan(age: FiniteDuration, now: Long): KnownPositions = {
+    val remaining = entries.filter { case (_, (_, seen)) => now - seen <= age.toMillis }
+    copy(remaining, anyForgotten || remaining.size < entries.size)
+  }
 }
 
 private[query] object KnownPositions {

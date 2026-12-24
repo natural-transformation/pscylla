@@ -366,7 +366,8 @@ private[scylladb] final class EventsByTagStage(
             MissingEventsSearch.delayed(
               last = delayed,
               known = delayed.keys.flatMap(pid => known.get(pid).map(pid -> _)).toMap,
-              allMustExist = !start.usingOffset,
+              // Events of a forgotten persistence id have been delivered long ago. They may be too old to be found.
+              allMustExist = !start.usingOffset && !known.anyForgotten,
               waiting,
               from,
               query = fromOffset,
