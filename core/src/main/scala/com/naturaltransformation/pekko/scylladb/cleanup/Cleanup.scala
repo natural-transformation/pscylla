@@ -118,7 +118,8 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
       plugin.session
         .select(ps.bind(persistenceId).setExecutionProfileName(snapshotSettings.readProfile))
         .zipWithIndex
-        .takeWhile { case (row, index) => row.getLong("timestamp") > keepAfterUnixTimestamp || index < snapshotsToKeep }
+        // Don't stop at the first one that is too old. The clocks of two nodes differ, so there can be a newer one before it.
+        .filter { case (row, index) => row.getLong("timestamp") > keepAfterUnixTimestamp || index < snapshotsToKeep }
         .map { case (row, _) => row }
         .runWith(Sink.lastOption)
         .flatMap(deleteBefore(persistenceId, _))
