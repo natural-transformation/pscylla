@@ -42,4 +42,4 @@ jobs:
         env:
           SCYLLADB_IMAGE: scylladb/scylla:${{ matrix.scylladb }}
           SCYLLADB_CLUSTER_TESTS: '1'
-        run: nix develop --command sbt --server integrationTests/test
+        run: nix develop --command sbt --server integrationTests/testFull

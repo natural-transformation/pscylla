@@ -106,7 +106,9 @@ passes them on as they are, and ScyllaDB checks them. `SizeTieredCompactionStrat
 versions.
 
 **Tombstones.** Deleting events leaves tombstones. Recent versions of ScyllaDB keep them until the table has been repaired
-(`tombstone_gc` mode `repair`). So repair the tables regularly, or set `tombstone-gc-mode = timeout`.
+(`tombstone_gc` mode `repair`). So repair the tables regularly, or set `tombstone-gc-mode = timeout` for the journal, the
+snapshot store and `events-by-tag`. Like the settings for compaction, this is only used when a table is created. For existing
+tables use `ALTER TABLE pekko.messages WITH tombstone_gc = {'mode': 'timeout'}`, and the same for `tag_views` and `snapshots`.
 
 **Large partitions.** All events of a persistence id are in one partition, until it has `target-partition-size` events. The
 default is 500000, like in Pekko Persistence Cassandra, so that existing tables keep working. ScyllaDB warns about
@@ -124,10 +126,15 @@ it would do. Set `pekko.persistence.scylladb.cleanup.dry-run = off` to really de
 new Cleanup(system).cleanupBeforeSnapshot("cart-1", nrSnapshotsToKeep = 2)
 ```
 
+If it fails, do it again. For events by tag, set `events-by-tag.first-time-bucket` to the time of your first event before you
+delete anything. The tool reads all time buckets since then, and by default that is in 2015.
+
 `Reconciliation` rebuilds the `tag_views` and `all_persistence_ids` tables from the journal. Use it when the application is
 not running. A persistent actor also repairs its own tagged events when it starts. But when many are missing, for example
 because `events-by-tag` has just been enabled for a large journal, that can take longer than Pekko waits for a recovery
 (`recovery-event-timeout`, 30 seconds). Then the actor needs several attempts.
+
+With a second plugin in the same application, give the tools its path: `new Cleanup(system, "second-plugin")`.
 
 ## Health check
 
@@ -155,21 +162,25 @@ nix develop
 ```
 
 ```bash
-sbt core/test
+sbt --server core/test
 ```
+
+Without `--server`, sbt leaves a server running in the background. That one doesn't get the environment variables of later
+commands.
 
 The integration tests need a ScyllaDB. They start one in a container, or use one that is already running:
 
 ```bash
-sbt integrationTests/test
+sbt --server integrationTests/testFull
 ```
 
 ```bash
-SCYLLADB_CONTACT_POINT=localhost:9042 sbt integrationTests/test
+SCYLLADB_CONTACT_POINT=localhost:9042 sbt --server integrationTests/testFull
 ```
 
 `SCYLLADB_IMAGE` selects another version, for example `scylladb/scylla:2026.1`. The tests with a cluster of three nodes need
-more memory, so they only run with `SCYLLADB_CLUSTER_TESTS=1`.
+more memory, so they only run with `SCYLLADB_CLUSTER_TESTS=1`. Always use `testFull` for this. The task `test` skips the suites
+that have succeeded before, and it doesn't look at environment variables.
 
 On macOS the containers need a virtual machine. The development shell has colima for that:
 
