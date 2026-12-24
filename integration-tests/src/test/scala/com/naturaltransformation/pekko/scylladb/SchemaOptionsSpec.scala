@@ -132,6 +132,14 @@ class SchemaOptionsSpec extends SchemaSuite {
       }
     }
 
+    // README recommends this for tables that exist already.
+    "accept another way to collect tombstones later" in {
+      List(s"$keyspace.messages", s"$keyspace.tag_views", s"${keyspace}_s.snapshots").foreach { table =>
+        cql(s"ALTER TABLE $table WITH tombstone_gc = {'mode': 'timeout'}")
+        tableStatement(table) should include("'mode': 'timeout'")
+      }
+    }
+
     "work with SimpleStrategy, which doesn't support tablets" in {
       val overrides = """
         pekko.persistence.scylladb.journal.replication-strategy = SimpleStrategy

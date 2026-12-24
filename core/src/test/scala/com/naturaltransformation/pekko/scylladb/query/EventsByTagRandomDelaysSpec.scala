@@ -32,8 +32,12 @@ import org.apache.pekko.stream.scaladsl.{Sink, Source}
 /**
  * Runs many queries at the same time while events arrive in a random order. The pages, the clocks of the nodes and the
  * speed of downstream are random too.
+ *
+ * @param writtenInOrder whether the events of one persistence id arrive in the order of their numbers
  */
-class EventsByTagRandomDelaysSpec extends EventsByTagFixture("EventsByTagRandomDelaysSpec") with SameDayForWholeTest {
+abstract class EventsByTagRandomDelays(name: String, scanForNewPersistenceIds: String, writtenInOrder: Boolean)
+    extends EventsByTagFixture(name)
+    with SameDayForWholeTest {
   import system.dispatcher
 
   // An event can have a lower offset than the one before it, but not by more than this (in milliseconds).
@@ -43,7 +47,7 @@ class EventsByTagRandomDelaysSpec extends EventsByTagFixture("EventsByTagRandomD
     query.refresh-interval = 10ms
     events-by-tag {
       back-track.interval = 10ms
-      new-persistence-id-scan-timeout = 60s
+      new-persistence-id-scan-timeout = $scanForNewPersistenceIds
       eventual-consistency-delay = ${clockDifference}ms
     }
   """
@@ -69,7 +73,13 @@ class EventsByTagRandomDelaysSpec extends EventsByTagFixture("EventsByTagRandomD
         (time, number) <- times.filter(_ < end).zip(LazyList.from(1))
       } yield event(s"p$pid", number, time - Random.nextInt(clockDifference), counter = pid)
 
-    private val (early, late) = Random.shuffle(events).splitAt(Random.nextInt(events.size + 1))
+    private val arrivals: Seq[FakeTaggedEvent] = {
+      val shuffled = Random.shuffle(events)
+      val ordered  = events.groupBy(_.persistenceId).view.mapValues(_.sortBy(_.number).iterator).toMap
+      if (writtenInOrder) shuffled.map(event => ordered(event.persistenceId).next()) else shuffled
+    }
+
+    private val (early, late) = arrivals.splitAt(Random.nextInt(events.size + 1))
 
     val visible: Seq[Event] = early.map(event => event.persistenceId -> event.number)
 
@@ -141,3 +151,21 @@ class EventsByTagRandomDelaysSpec extends EventsByTagFixture("EventsByTagRandomD
     }
   }
 }
+
+class EventsByTagRandomDelaysSpec
+    extends EventsByTagRandomDelays(
+      "EventsByTagRandomDelaysSpec",
+      scanForNewPersistenceIds = "60s",
+      writtenInOrder = false
+    )
+
+/**
+ * With the default, a query looks for the first event of a persistence id only once. That is enough, because a tag writer
+ * writes the events of a persistence id in their order. So number 1 is there when the query sees number 2.
+ */
+class EventsByTagDefaultScanSpec
+    extends EventsByTagRandomDelays(
+      "EventsByTagDefaultScanSpec",
+      scanForNewPersistenceIds = "0s",
+      writtenInOrder = true
+    )

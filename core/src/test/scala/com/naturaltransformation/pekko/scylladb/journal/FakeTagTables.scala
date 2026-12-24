@@ -18,7 +18,7 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import java.nio.ByteBuffer
 
-import scala.concurrent.Future
+import scala.concurrent.{ExecutionContext, Future}
 
 import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, Row}
 import com.datastax.oss.driver.api.core.uuid.Uuids
@@ -61,6 +61,24 @@ class FakeTagTables(statements: JournalStatements, tags: Seq[Set[Tag]]) {
   @volatile var tagViews: Map[(Tag, Long), Set[Long]] = Map.empty
 
   val driver = new FakeCqlSession(answer)
+
+  /**
+   * A connection that is slower than `driver`.
+   *
+   * @param arrives when a statement arrives at the server
+   * @param answered when its answer arrives at the node
+   */
+  def slowDriver(
+    arrives: FakeStatement => Future[Any] = _ => Future.unit,
+    answered: FakeStatement => Future[Any] = _ => Future.unit
+  )(implicit ec: ExecutionContext): FakeCqlSession =
+    new FakeCqlSession({ request =>
+      for {
+        _      <- Future.traverse(request.statements)(arrives)
+        result <- answer(request)
+        _      <- Future.traverse(request.statements)(answered)
+      } yield result
+    })
 
   private def answer(request: FakeRequest): Future[AsyncResultSet] = synchronized {
     request.statements.collectFirst(failing) match {

@@ -16,14 +16,13 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
-import com.naturaltransformation.pekko.scylladb.TestEntity
+import com.naturaltransformation.pekko.scylladb.{PropertyChecks, TestEntity}
 import com.naturaltransformation.pekko.scylladb.TestEntity.State
 
 import org.apache.pekko.actor.ActorRef
 import org.apache.pekko.persistence.DeleteMessagesSuccess
 
 import org.scalacheck.{Gen, Shrink}
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 object JournalHistorySpec {
 
@@ -87,7 +86,7 @@ abstract class JournalHistory(partitionSize: Int, overrides: String = "")
       }
       datastax-java-driver.basic.request.page-size = 2
     """)
-    with ScalaCheckPropertyChecks {
+    with PropertyChecks {
   import JournalHistorySpec._
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =

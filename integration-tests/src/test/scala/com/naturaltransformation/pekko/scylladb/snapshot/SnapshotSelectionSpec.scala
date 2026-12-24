@@ -16,15 +16,14 @@
 
 package com.naturaltransformation.pekko.scylladb.snapshot
 
-import com.naturaltransformation.pekko.scylladb.{ScyllaSpec, TestEntity}
+import com.naturaltransformation.pekko.scylladb.{PropertyChecks, ScyllaSpec, TestEntity}
 
 import org.apache.pekko.persistence.{DeleteSnapshotsSuccess, Recovery, SnapshotSelectionCriteria}
 
 import org.scalacheck.Gen
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 /** Which snapshots are loaded and deleted for given criteria. */
-class SnapshotSelectionSpec extends ScyllaSpec with SnapshotRows with ScalaCheckPropertyChecks {
+class SnapshotSelectionSpec extends ScyllaSpec with SnapshotRows with PropertyChecks {
 
   /**
    * Sequence number and time. They are not in the same order, because the clocks of two nodes are never the same. So

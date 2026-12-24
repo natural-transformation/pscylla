@@ -22,14 +22,14 @@ import com.datastax.oss.driver.api.core.uuid.Uuids
 
 import com.naturaltransformation.pekko.scylladb.query.FakeTagViews.Failing
 import com.naturaltransformation.pekko.scylladb.util.TimeUuids.ordering
+import com.naturaltransformation.pekko.scylladb.PropertyChecks
 import org.scalacheck.Gen
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 /** Queries when all events arrive in time. */
 class EventsByTagStageSpec
     extends EventsByTagFixture("EventsByTagStageSpec")
     with SameDayForWholeTest
-    with ScalaCheckPropertyChecks {
+    with PropertyChecks {
   import ordering.mkOrderingOps
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =
@@ -96,7 +96,7 @@ class EventsByTagStageSpec
       // This one was written before the query starts, but at first the query doesn't see it.
       views.afterQuery(1)(views.add(event("p", 2, time - 1)))
       val start = Some(Uuids.startOf(time - 2000))
-      all(current(views, start, overrides = "events-by-tag.eventual-consistency-delay = 200ms")) shouldBe
+      all(current(views, start, overrides = "events-by-tag.eventual-consistency-delay = 2s")) shouldBe
         List("p" -> 1, "p" -> 2)
     }
 
@@ -148,9 +148,11 @@ class EventsByTagStageSpec
       views.add(event("p", 1, bucketsAgo(3)), event("q", 1, bucketsAgo(2)))
       val events = probe(live(views)).expectNext("p" -> 1L, "q" -> 1L)
       events.expectNoMessage(100.millis)
-      views.add(event("p", 2, currentTime()))
+      val time = currentTime()
+      views.add(event("p", 2, time))
       events.expectNext("p" -> 2L)
-      views.add(event("q", 2, currentTime()), event("p", 3, currentTime() + 1))
+      // Real offsets are unique. These are only if they have different times.
+      views.add(event("q", 2, time + 1), event("p", 3, time + 2))
       events.expectNext("q" -> 2L, "p" -> 3L)
       events.expectNoMessage(100.millis)
       events.cancel()

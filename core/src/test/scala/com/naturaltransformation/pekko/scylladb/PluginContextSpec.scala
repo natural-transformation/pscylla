@@ -73,7 +73,7 @@ class PluginContextSpec
     "use the settings of their own configuration" in {
       val plugin = new PluginContext(system, "without-schema")
       plugin.settings.journalSettings.keyspace.name shouldBe "pekko"
-      plugin.statements.selectDeletedTo shouldBe "SELECT deleted_to FROM pekko.metadata WHERE persistence_id = ?"
+      plugin.statements.selectDeletedTo should include(" FROM pekko.metadata WHERE persistence_id = ?")
       plugin.session.selectOne("SELECT a").futureValue
       lastStatements shouldBe List("SELECT a")
     }

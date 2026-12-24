@@ -268,5 +268,16 @@ class MissingEventsSearchSpec extends AnyWordSpec with Matchers {
       val found  = List(event("p", 3, 21), event("q", 1, 20.5), event("p", 4, 20)).foldLeft(search)(_ lookAt _)
       numbersOf(found.result) shouldBe List("p" -> 3, "q" -> 1, "p" -> 4)
     }
+
+    // A new query from the offset of number 3 would skip the two others.
+    "tell from where a new query can go on, when an event has a higher offset than the next ones" in {
+      val search = delayed(Map("p" -> TagPosition(5, at(30)), "q" -> TagPosition(1, at(20.5))), known)
+      val found  =
+        List(event("p", 3, 21), event("q", 1, 20.5), event("p", 4, 20), event("p", 5, 30)).foldLeft(search)(_ lookAt _)
+      numbersOf(found.result) shouldBe List("p" -> 3, "q" -> 1, "p" -> 4, "p" -> 5)
+      // Right before the lowest offset that is still to come. None is needed when the offset of the event is fine.
+      val before = Some(Uuids.startOf(Uuids.unixTimestamp(at(20)) - 1))
+      found.result.map(_.resumeFrom) shouldBe List(before, before, None, None)
+    }
   }
 }

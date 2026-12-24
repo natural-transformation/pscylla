@@ -129,6 +129,26 @@ class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackS
       events.cancel()
     }
 
+    // The clock of the node that has written them is behind that of the node before it.
+    "find events with lower offsets than the last one that the query has seen of the persistence id" in {
+      val views     = newTable()
+      val time      = currentTime() - 60000
+      val overrides = """
+        query.refresh-interval = 100ms
+        events-by-tag {
+          eventual-consistency-delay = 5s
+          gap-timeout = 2s
+          back-track { interval = 200ms, period = 5s, long-interval = 120s, long-period = max }
+        }
+      """
+      views.add(event("p", 1, time), event("p", 2, time + 10000), event("q", 1, time + 12200))
+      val events = probe(live(views, overrides = overrides)).expectNext("p" -> 1L, "p" -> 2L, "q" -> 1L)
+      // The back track sees only number 4, because number 3 is more than 5 seconds before the last offset.
+      views.add(event("p", 3, time + 6600), event("p", 4, time + 11700))
+      events.expectNext("p" -> 3L, "p" -> 4L)
+      events.cancel()
+    }
+
     "find events in the previous time bucket" in {
       val views = newTable()
       views.add(event("p", 1, bucketsAgo(1)), event("q", 1, currentTime() - 1000))

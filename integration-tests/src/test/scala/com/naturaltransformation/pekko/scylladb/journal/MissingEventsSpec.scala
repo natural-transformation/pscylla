@@ -52,6 +52,28 @@ abstract class MissingEvents(overrides: String) extends JournalSuite(JournalSuit
     cql(s"DELETE FROM $keyspace.messages WHERE $row", key: _*)
     content
   }
+
+  /** The recovery must fail, and tell which event is the first one that is missing. */
+  def expectFailure(pid: String, firstMissing: Int): Unit = {
+    val observer = TestProbe()
+    val entity   = watch(system.actorOf(ObservedEntity.props(pid, observer.ref)))
+    val cause    = observer.expectMsgType[RecoveryFailed](60.seconds).cause
+    cause.getMessage should include(s"Sequence number [$firstMissing] still missing")
+    cause.getMessage should include(pid)
+    expectTerminated(entity, 30.seconds)
+  }
+
+  /** The event appears while the recovery is looking for it. */
+  def recoverWithLateEvent(sequenceNr: Int): Unit = {
+    val pid     = persistedWithout()
+    val content = remove(pid, sequenceNr)
+    val entity  = system.actorOf(TestEntity.props(pid))
+    entity ! TestEntity.GetState
+    expectNoMessage(300.millis)
+    cql(s"INSERT INTO $keyspace.messages JSON ?", content)
+    expectMsg(30.seconds, allReplayed(10))
+    stop(entity)
+  }
 }
 
 class MissingEventsSpec
@@ -62,28 +84,11 @@ class MissingEventsSpec
     "fail, because the state would be wrong without it" in {
       // in the middle of a partition, at the start of one, and a whole partition
       List(List(3), List(5), List(5, 6, 7, 8)).foreach { missing =>
-        withClue(s"without $missing: ") {
-          val observer = TestProbe()
-          val pid      = persistedWithout(missing: _*)
-          val entity   = watch(system.actorOf(ObservedEntity.props(pid, observer.ref)))
-          val cause    = observer.expectMsgType[RecoveryFailed](60.seconds).cause
-          cause.getMessage should include(s"Sequence number [${missing.head}] still missing")
-          cause.getMessage should include(pid)
-          expectTerminated(entity, 30.seconds)
-        }
+        withClue(s"without $missing: ")(expectFailure(persistedWithout(missing: _*), missing.head))
       }
     }
 
-    "wait for a short time, because the event can be late" in {
-      val pid     = persistedWithout()
-      val content = remove(pid, 6)
-      val entity  = system.actorOf(TestEntity.props(pid))
-      entity ! TestEntity.GetState
-      expectNoMessage(300.millis)
-      cql(s"INSERT INTO $keyspace.messages JSON ?", content)
-      expectMsg(30.seconds, allReplayed(10))
-      stop(entity)
-    }
+    "wait for a short time, because the event can be late" in recoverWithLateEvent(6)
 
     "not notice events that it doesn't need" in {
       val pid    = newPid()
@@ -94,6 +99,40 @@ class MissingEventsSpec
       stop(entity)
       (1 to 6).foreach(remove(pid, _))
       recover(pid) shouldBe State(events(1 to 10), replayed = 4, lastSequenceNr = 10)
+    }
+  }
+}
+
+/** Pekko asks for the events in batches: here for 1 to 5, and then for 6 to 10. */
+class MissingEventsInBatchesSpec extends MissingEvents("""
+      pekko.persistence.scylladb.query.events-by-persistence-id-gap-timeout = 3s
+      pekko.persistence.scylladb.journal.replay-batch-size = 5
+    """) {
+
+  "A recovery in batches" must {
+
+    // Without this it would get a batch with fewer events, and go on with the next one.
+    "fail when events are missing at the start or at the end of a batch" in {
+      List(List(4), List(5), List(4, 5), List(1, 2, 3, 4, 5), List(6)).foreach { missing =>
+        withClue(s"without $missing: ")(expectFailure(persistedWithout(missing: _*), missing.head))
+      }
+    }
+
+    "wait for the last event of a batch when it is late" in recoverWithLateEvent(5)
+  }
+
+  "A row without an event" must {
+    // Versions of the Cassandra plugin before 1.0 have written these.
+    "fail the recovery with an explanation" in {
+      val pid = newPid()
+      cql(
+        s"INSERT INTO $keyspace.messages (persistence_id, partition_nr, sequence_nr, timestamp) VALUES (?, 0, 1, now())",
+        pid
+      )
+      val observer = TestProbe()
+      system.actorOf(ObservedEntity.props(pid, observer.ref))
+      val message = observer.expectMsgType[RecoveryFailed](30.seconds).cause.getMessage
+      message should (include(pid) and include("docs/migration.md"))
     }
   }
 }

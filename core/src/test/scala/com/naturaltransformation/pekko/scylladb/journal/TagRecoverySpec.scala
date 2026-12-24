@@ -16,81 +16,31 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
-import scala.concurrent.duration._
 import scala.util.control.NoStackTrace
 
-import com.typesafe.config.ConfigFactory
-
-import com.naturaltransformation.pekko.scylladb.journal.TagWriters.WriteEvents
-import com.naturaltransformation.pekko.scylladb.query.PersistenceIdEvents
-import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
-import com.naturaltransformation.pekko.scylladb.{PluginSettings, Tag}
+import com.naturaltransformation.pekko.scylladb.{Hour, PropertyChecks, Tag}
 
 import org.apache.pekko.Done
-import org.apache.pekko.actor.{ActorRef, ActorSystem}
-import org.apache.pekko.pattern.ask
-import org.apache.pekko.testkit.{TestActors, TestKit}
-import org.apache.pekko.util.Timeout
 
-import org.scalatest.BeforeAndAfterAll
-import org.scalatest.concurrent.ScalaFutures
-import org.scalatest.matchers.should.Matchers
-import org.scalatest.time.{Millis, Seconds, Span}
-import org.scalatest.wordspec.AnyWordSpecLike
+import org.scalacheck.Gen
 
 /**
  * The repair of tag writes on tables in memory, with writes that fail.
  *
  * A number within a tag must never be used for two events. Queries drop the second one.
  */
-class TagRecoverySpec
-    extends TestKit(ActorSystem("TagRecoverySpec", ConfigFactory.parseString("pekko.loglevel = OFF")))
-    with AnyWordSpecLike
-    with Matchers
-    with ScalaFutures
-    with BeforeAndAfterAll {
-  import system.dispatcher
-
-  implicit override val patienceConfig: PatienceConfig =
-    PatienceConfig(timeout = Span(30, Seconds), interval = Span(10, Millis))
-  private implicit val timeout: Timeout = 20.seconds
-
-  override protected def afterAll(): Unit = shutdown(system)
+class TagRecoverySpec extends TagRecoveryFixture("TagRecoverySpec") with PropertyChecks {
 
   private case object DatabaseFailure extends RuntimeException("write timeout") with NoStackTrace
 
-  private val settings   = PluginSettings(system)
-  private val statements = new JournalStatements(settings)
-  private val none       = Set.empty[Tag]
-  private val red        = Set("red")
-
-  /** A node that uses these tables. */
-  private class Node(db: FakeTagTables) {
-    private val session =
-      new ScyllaSession(() => scala.concurrent.Future.successful(db.driver.session))(system, dispatcher)
-    private val tables        = new TagTables(system, session, statements, settings.eventsByTagSettings, "w", "r")
-    private val events        = new PersistenceIdEvents(session, statements, settings, "r")
-    private val serialization =
-      new EventSerialization(system, settings.eventsByTagSettings.bucketSize, async = false)
-    private val tagWriters: ActorRef =
-      system.actorOf(TagWriters.props(settings.eventsByTagSettings.tagWriterSettings, tables))
-    private val recovery = new TagRecovery(system, tables, events, serialization, tagWriters)
-
-    def recover(highest: Long) = recovery.recover("p", system.actorOf(TestActors.blackholeProps), highest)
-
-    def write(sequenceNr: Long, tags: Set[Tag]): Unit =
-      (tagWriters ? WriteEvents(List(FakeTagStorage.event("p", sequenceNr, tags = tags)))).futureValue shouldBe Done
-  }
-
-  private def numbered(tag: Tag, sequenceNrs: Seq[Long]): Map[(Tag, Long), Set[Long]] =
-    sequenceNrs.zipWithIndex.map { case (sequenceNr, i) => (tag, i + 1L) -> Set(sequenceNr) }.toMap
+  private val none = Set.empty[Tag]
 
   "The repair of tag writes" must {
 
     "save its position after every 1000 events, when the progress has been saved" in {
       val db = new FakeTagTables(statements, Seq.fill(2500)(red))
-      new Node(db).recover(2500).futureValue shouldBe Done
-      db.tagViews shouldBe numbered("red", 1L to 2500L)
+      new Node(db.driver).recover(2500).futureValue shouldBe Done
+      db.tagViews shouldBe numbered(1L to 2500L)
       db.scannedTo shouldBe Some(2000)
       val writes =
         db.driver.statements.map(_.cql).filter(Set(statements.insertTagProgress, statements.insertTagScanning))
@@ -101,47 +51,108 @@ class TagRecoverySpec
     "not save its position when the progress can't be saved" in {
       val db = new FakeTagTables(statements, Seq.fill(500)(red) ++ Seq.fill(1000)(none))
       db.failing = { case statement if statement.cql == statements.insertTagProgress => DatabaseFailure }
-      new Node(db).recover(1500).failed.futureValue shouldBe DatabaseFailure
+      new Node(db.driver).recover(1500).failed.futureValue shouldBe DatabaseFailure
       db.scannedTo shouldBe None
 
       db.failing = PartialFunction.empty
-      val next = new Node(db)
+      val next = new Node(db.driver)
       next.recover(1500).futureValue shouldBe Done
       next.write(1501, red)
-      db.tagViews shouldBe numbered("red", (1L to 500L) :+ 1501L)
+      db.tagViews shouldBe numbered((1L to 500L) :+ 1501L)
     }
 
     "not fail because of the progress when it doesn't save its position" in {
       val db = new FakeTagTables(statements, Seq.fill(11)(red))
       db.failing = { case statement if statement.cql == statements.insertTagProgress => DatabaseFailure }
-      val node = new Node(db)
+      val node = new Node(db.driver)
       node.recover(10).futureValue shouldBe Done
       node.write(11, red)
       db.scannedTo shouldBe None
 
       db.failing = PartialFunction.empty
-      val next = new Node(db)
+      val next = new Node(db.driver)
       next.recover(11).futureValue shouldBe Done
       next.write(12, red)
-      db.tagViews shouldBe numbered("red", 1L to 12L)
+      db.tagViews shouldBe numbered(1L to 12L)
+    }
+
+    // Each time bucket needs a write of its own, and other persistent actors with the same tag wait for all of them.
+    "be done in parts with a limited number of time buckets" in {
+      forAll(Gen.listOf(Gen.choose(0, 5)), Gen.choose(1, 4)) { (hours, max) =>
+        val events = hours.zipWithIndex.map { case (hour, i) =>
+          FakeTagStorage.event("p", i + 1L, TimeBucket(hour * 3600000L, Hour))
+        }
+        val parts = TagRecovery.byTimeBuckets(events, max)
+        parts.flatten shouldBe events
+        def runs(part: Seq[Serialized]) =
+          if (part.isEmpty) 0
+          else 1 + part.zip(part.tail).count { case (one, next) => one.timeBucket != next.timeBucket }
+        parts.map(runs).dropRight(1).foreach(_ shouldBe max)
+        parts.map(runs).foreach(_ should be <= max)
+      }
     }
 
     "go on from the saved position" in {
       val db = new FakeTagTables(statements, Seq.fill(1200)(red))
       db.scannedTo = Some(1000)
       db.progress = Map("red" -> (1000L, 1000L))
-      new Node(db).recover(1200).futureValue shouldBe Done
+      new Node(db.driver).recover(1200).futureValue shouldBe Done
       db.tagViews.keySet.map(_._2) shouldBe (1001L to 1200L).toSet
       db.driver.statements.collect { case s if s.cql == statements.selectMessages => s.values(2) }.head shouldBe 1000L
     }
   }
 
+  "New events" must {
+    // The commit log of ScyllaDB is written to disk every few seconds. After a power failure the last events can be gone,
+    // but not the progress, because that is in another table.
+    "be accepted when the journal has lost events that are included in the progress" in {
+      val db = new FakeTagTables(statements, Seq.fill(3)(red))
+      db.progress = Map("red" -> (5L, 5L))
+      val node = new Node(db.driver)
+      node.recover(3).futureValue shouldBe Done
+      node.write(4, red)
+      // Queries may have delivered 4 and 5. So the numbers within the tag must go on from there.
+      db.tagViews shouldBe Map(("red", 6L) -> Set(4L))
+    }
+  }
+
+  "A recovery" must {
+    // It would count for the circuit breaker of the journal otherwise, which is there for failures of the database.
+    "not fail when nobody waits for it any more, because the persistent actor has stopped" in {
+      val db    = new FakeTagTables(statements, Seq.fill(3)(red))
+      val node  = new Node(db.driver)
+      val actor = newActor()
+      stop(actor)
+      node.recover(3, actor).futureValue shouldBe Done
+      db.tagViews shouldBe empty
+    }
+  }
+
   "The progress of a tag" must {
+    // Without it the next recovery uses the number again, if the event has been deleted by then.
+    "be saved later when that fails at first" in {
+      val db = new FakeTagTables(statements, Nil)
+      db.failing = { case statement if statement.cql == statements.insertTagProgress => DatabaseFailure }
+      val node = new Node(db.driver)
+      node.recover(0).futureValue shouldBe Done
+      node.write(1, red)
+      db.tagViews shouldBe Map(("red", 1L) -> Set(1L))
+      db.progress shouldBe empty
+
+      db.failing = PartialFunction.empty
+      eventuallyProgress(db, "red" -> (1L, 1L))
+      val timestamps =
+        db.driver.requests.filter(_.statements.exists(_.cql == statements.insertTagProgress)).map(_.timestamp)
+      timestamps.size should be > 1
+      // The same as the first time. So it can't replace progress that has been saved since.
+      timestamps.toSet should have size 1
+    }
+
     // The driver repeats a write on another node when the first one doesn't answer. With a new timestamp the old progress
     // would win from the progress that has been written since.
     "get its timestamp when it is known, and not when it is sent" in {
       val db   = new FakeTagTables(statements, Nil)
-      val node = new Node(db)
+      val node = new Node(db.driver)
       node.recover(0).futureValue shouldBe Done
       (1L to 5L).foreach(node.write(_, red))
       eventuallyProgress(db, "red" -> (5L, 5L))

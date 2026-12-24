@@ -16,11 +16,15 @@
 
 package com.naturaltransformation.pekko.scylladb.schema
 
-import scala.collection.mutable
-import scala.concurrent.{ExecutionContext, Future, Promise}
+import java.util.concurrent.atomic.AtomicInteger
 
+import scala.collection.mutable
+import scala.concurrent.duration._
+import scala.concurrent.{Await, ExecutionContext, Future, Promise}
+
+import com.datastax.oss.driver.api.core.DriverTimeoutException
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet
-import com.datastax.oss.driver.api.core.servererrors.UnauthorizedException
+import com.datastax.oss.driver.api.core.servererrors.{InvalidQueryException, UnauthorizedException}
 import com.typesafe.config.ConfigFactory
 
 import com.naturaltransformation.pekko.scylladb.session.FakeCqlSession
@@ -122,6 +126,22 @@ class SchemaCreationSpec
       }
       isDone(result) shouldBe true
       driver.schemaMetadataEnabled shouldBe None
+    }
+
+    // A busy server answers the first CREATE KEYSPACE too late, so it is sent again. The second one is answered at once,
+    // because the keyspace exists by then. But other shards don't know it yet.
+    "be created when the server doesn't know the new keyspace at once" in {
+      val requests = new AtomicInteger
+      val driver   = new FakeCqlSession({ _ =>
+        requests.incrementAndGet() match {
+          case 1 => Future.failed(new DriverTimeoutException("Query timed out after PT2S"))
+          case 3 => Future.failed(new InvalidQueryException(null, "Can't find a keyspace pekko"))
+          case _ => Future.successful(FakeDb.pages(Nil))
+        }
+      })
+      Await.result(create(driver, "journal { keyspace-autocreate = on, tables-autocreate = on }"), 30.seconds)
+      created(driver).take(2) shouldBe List.fill(2)(created(driver).head)
+      created(driver).drop(2) shouldBe journalTables.head +: journalTables
     }
 
     "not make the session fail when it can't be created, because it may exist already" in {

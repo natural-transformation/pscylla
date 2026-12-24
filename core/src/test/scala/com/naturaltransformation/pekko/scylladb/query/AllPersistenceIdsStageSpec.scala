@@ -23,7 +23,7 @@ import scala.concurrent.{Await, Future, Promise}
 
 import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, Row}
 
-import com.naturaltransformation.pekko.scylladb.FakeDb
+import com.naturaltransformation.pekko.scylladb.{FakeDb, PropertyChecks}
 
 import org.apache.pekko.NotUsed
 import org.apache.pekko.actor.ActorSystem
@@ -37,7 +37,6 @@ import org.scalatest.concurrent.Eventually
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{Seconds, Span}
 import org.scalatest.wordspec.AnyWordSpecLike
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 import com.typesafe.config.ConfigFactory
 
@@ -48,7 +47,7 @@ class AllPersistenceIdsStageSpec
     with AnyWordSpecLike
     with Matchers
     with Eventually
-    with ScalaCheckPropertyChecks
+    with PropertyChecks
     with BeforeAndAfterAll {
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =

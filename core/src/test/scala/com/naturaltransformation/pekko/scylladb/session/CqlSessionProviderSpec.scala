@@ -187,6 +187,10 @@ class CqlSessionProviderSpec
       val settings = TestSettings()(system)
       val driver   = loader.getInitialConfig
 
+      def speculativeExecution(name: String): (String, Int) =
+        driver.getProfile(name).getString(DefaultDriverOption.SPECULATIVE_EXECUTION_POLICY_CLASS) ->
+          driver.getProfile(name).getInt(DefaultDriverOption.SPECULATIVE_EXECUTION_MAX)
+
       // Recovery must find every event that has been acknowledged. So reads and writes need a quorum.
       val journal = List(
         settings.journalSettings.readProfile,
@@ -197,11 +201,12 @@ class CqlSessionProviderSpec
         driver.getProfile(name).getString(DefaultDriverOption.REQUEST_CONSISTENCY) shouldBe "QUORUM"
         driver.getProfile(name).getBoolean(DefaultDriverOption.REQUEST_DEFAULT_IDEMPOTENCE) shouldBe true
         // One node that hangs must not stop everything.
-        driver.getProfile(name).getInt(DefaultDriverOption.SPECULATIVE_EXECUTION_MAX) shouldBe 2
+        speculativeExecution(name) shouldBe ("ConstantSpeculativeExecutionPolicy" -> 2)
       }
       List(settings.snapshotSettings.readProfile, settings.snapshotSettings.writeProfile).foreach { name =>
         driver.getProfile(name).getString(DefaultDriverOption.REQUEST_CONSISTENCY) shouldBe "QUORUM"
         driver.getProfile(name).getBoolean(DefaultDriverOption.REQUEST_DEFAULT_IDEMPOTENCE) shouldBe true
+        speculativeExecution(name) shouldBe ("ConstantSpeculativeExecutionPolicy" -> 2)
       }
     }
   }

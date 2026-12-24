@@ -136,7 +136,8 @@ class JavaDslSpec
     "delete everything" in {
       val pid :: pids = List.fill(3)(newEntity(newTag())): @unchecked
       cleanup.deleteAll(pid, false)
-      stored(pid).keySet shouldBe Set("metadata", "all_persistence_ids")
+      // The numbers within the tag go on after this, so that running queries deliver the next event.
+      stored(pid).keySet shouldBe Set("metadata", "all_persistence_ids", "tag_write_progress")
       cleanup.deleteAll(pids.asJava, true)
       pids.foreach(stored(_) shouldBe Map.empty)
     }

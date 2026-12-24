@@ -66,7 +66,7 @@ abstract class EventsByTagFixture(name: String)
   // Time buckets are counted from here. So they stay the same when a new one starts during a test.
   private var startOfTest = currentTime()
 
-  override def withFixture(test: NoArgTest): Outcome = {
+  override protected def withFixture(test: NoArgTest): Outcome = {
     startOfTest = currentTime()
     super.withFixture(test)
   }
@@ -147,7 +147,7 @@ trait SameDayForWholeTest extends EventsByTagFixture {
 
   override val bucketSize: BucketSize = Day
 
-  override def withFixture(test: NoArgTest): Outcome = {
+  override protected def withFixture(test: NoArgTest): Outcome = {
     // a minute after midnight, and two minutes before the next one
     def isQuiet = TimeBucket(currentTime() - 60000, Day) == TimeBucket(currentTime() + 120000, Day)
     awaitCond(isQuiet, max = 5.minutes, interval = 1.second, "It is still midnight.")

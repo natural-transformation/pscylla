@@ -16,15 +16,10 @@
 
 package com.naturaltransformation.pekko.scylladb.healthcheck
 
-import java.nio.ByteBuffer
-
 import scala.concurrent.Future
 
-import com.datastax.oss.driver.api.core.uuid.Uuids
-
-import com.naturaltransformation.pekko.scylladb.journal.{Serialized, TagWriters, TimeBucket}
-import com.naturaltransformation.pekko.scylladb.serialization.SerializedPayload
-import com.naturaltransformation.pekko.scylladb.{Hour, ScyllaSpec, SilentSessionProvider, StoredRows}
+import com.naturaltransformation.pekko.scylladb.journal.UnexpectedError
+import com.naturaltransformation.pekko.scylladb.{ScyllaSpec, SilentSessionProvider, StoredRows}
 
 import org.apache.pekko.actor.{ActorSystem, ExtendedActorSystem}
 import org.apache.pekko.testkit.EventFilter
@@ -48,17 +43,6 @@ class HealthCheckSpec extends ScyllaSpec("pekko.persistence.scylladb.healthcheck
           new ScyllaHealthCheck(other)().futureValue shouldBe false
         }(other)
     }
-
-  /** The events are not in order. That can't happen, so the tag writer throws an exception. */
-  private def crashTagWriter(in: ActorSystem): Unit = {
-    def event(sequenceNr: Long): Serialized = {
-      val uuid = Uuids.timeBased()
-      val data = SerializedPayload(ByteBuffer.allocate(1), "", 1)
-      Serialized("p", sequenceNr, data, Set("tag"), "", "writer", None, uuid, TimeBucket(uuid, Hour))
-    }
-    in.actorSelection("/system/pekko.persistence.scylladb.journal/tagWriters") !
-      TagWriters.WriteEvents(List(event(2), event(1)), checkActor = false)
-  }
 
   "The health check" must {
 
@@ -106,9 +90,7 @@ class HealthCheckSpec extends ScyllaSpec("pekko.persistence.scylladb.healthcheck
 
         EventFilter
           .error(pattern = "requires an ActorSystem restart", occurrences = 1)
-          .intercept {
-            crashTagWriter(other)
-          }(other)
+          .intercept(UnexpectedError.in(other))(other)
         eventually(healthCheck().futureValue shouldBe false)
         // Every health check of the actor system knows it.
         new ScyllaHealthCheck(other)().futureValue shouldBe false

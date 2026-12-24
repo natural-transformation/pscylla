@@ -167,6 +167,13 @@ class EventSerializationSpec
       }
     }
 
+    // Versions of the Cassandra plugin before 1.0 stored events in another column.
+    "fail with an explanation when there is no value in the row" in {
+      val row   = FakeDb.row("persistence_id" -> "p-1", "sequence_nr" -> 42L, "timestamp" -> Uuids.timeBased())
+      val error = the[IllegalStateException] thrownBy await(events.persistentRepr(row))
+      error.getMessage should (include("p-1") and include("42") and include("docs/migration.md"))
+    }
+
     "fail when it can't be written" in {
       val unwritable = List(repr(Unwritable("a")), repr("a").withMetadata(Unwritable("b")))
       unwritable.foreach { event =>

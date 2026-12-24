@@ -16,12 +16,15 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
+import scala.concurrent.duration._
+
 import com.datastax.oss.driver.api.core.cql.Row
 
 import com.naturaltransformation.pekko.scylladb.{ScyllaSpec, TestEntity}
 
-import org.apache.pekko.actor.ActorRef
+import org.apache.pekko.actor.{ActorRef, PoisonPill}
 import org.apache.pekko.persistence.SaveSnapshotSuccess
+import org.apache.pekko.testkit.TestProbe
 
 object JournalSuite {
 
@@ -59,6 +62,17 @@ abstract class JournalSuite(overrides: String = "") extends ScyllaSpec(overrides
   def takeSnapshot(entity: ActorRef): Unit = {
     entity ! TestEntity.TakeSnapshot
     expectMsgType[SaveSnapshotSuccess]
+  }
+
+  /** What a persistent actor gets when it starts: its state, or `ObservedEntity.RecoveryFailed`. */
+  def nextIncarnation(pid: String): Any = {
+    val observer = TestProbe()
+    val entity   = watch(system.actorOf(ObservedEntity.props(pid, observer.ref)))
+    entity.tell(TestEntity.GetState, observer.ref)
+    val result = observer.receiveOne(30.seconds)
+    entity ! PoisonPill
+    expectTerminated(entity, 30.seconds)
+    result
   }
 
   // ---- what is in the database ----

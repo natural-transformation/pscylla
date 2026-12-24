@@ -45,8 +45,10 @@ class MultiPluginSpec extends JournalSuite {
       getClass.getSimpleName,
       ConfigFactory
         .parseString(s"""
+          other-driver.basic.session-name = other
           $second = $${$first}
           $second {
+            datastax-java-driver-config = other-driver
             journal {
               keyspace = ${ConfigUtil.quoteString(secondKeyspace)}
               table = "events"
@@ -106,6 +108,11 @@ class MultiPluginSpec extends JournalSuite {
       stateOfOne shouldBe State(List("one-1", "one-2"), replayed = 2, lastSequenceNr = 2)
       stateOfTwo shouldBe State((1 to 5).map(nr => s"two-$nr").toList, replayed = 1, lastSequenceNr = 5)
       List(oneAgain, twoAgain).foreach(stop)
+    }
+
+    "have a driver of their own, when it is configured in another place" in {
+      queriesOf(second).session.underlying().futureValue.getName shouldBe "other"
+      queriesOf(first).session.underlying().futureValue.getName should not be "other"
     }
 
     "have queries of their own" in {

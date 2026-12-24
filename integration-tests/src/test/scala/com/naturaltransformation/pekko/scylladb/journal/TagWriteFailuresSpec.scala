@@ -55,6 +55,15 @@ class TagWriteFailuresSpec
     finally cql(create)
   }
 
+  /** Waits for a warning. It can come several times, and an EventFilter without `occurrences` doesn't wait at all. */
+  private def expectWarning(start: String)(cause: => Unit): Unit = {
+    val probe = TestProbe()
+    system.eventStream.subscribe(probe.ref, classOf[Logging.Warning])
+    cause
+    probe.fishForMessage(60.seconds) { case Logging.Warning(_, _, message) => message.toString.startsWith(start) }
+    system.eventStream.unsubscribe(probe.ref)
+  }
+
   private def withNode(overrides: String)(test: ActorSystem => Unit): Unit = {
     val node = anotherNode(s"pekko.persistence.scylladb.events-by-tag { $overrides }")
     try test(node)
@@ -96,7 +105,7 @@ class TagWriteFailuresSpec
       val (pid, tag) = (newPid(), newTag())
       val entity     = start(pid)
       without("tag_views", schema.createTagViews) {
-        EventFilter.warning(pattern = "Writing tags has failed.*").intercept {
+        expectWarning("Writing tags has failed") {
           entity ! Persist(List(Tagged("1", Set(tag)), Tagged("2", Set(tag))))
         }
       }
@@ -182,7 +191,7 @@ class TagWriteFailuresSpec
         persistTagged(entity, Set(tag), "1")
         probe.expectNext("1")
         without("tag_views", schema.createTagViews) {
-          EventFilter.warning(pattern = "Query of tag .* failed.*").intercept(())
+          expectWarning(s"Query of tag [$tag] failed")(())
         }
         persistTagged(entity, Set(tag), "2")
         probe.expectNext("2")

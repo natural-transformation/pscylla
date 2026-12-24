@@ -129,11 +129,16 @@ object FakeCqlSession {
       case ("setExecutionProfileName", List(name: String))            => boundStatement(request.copy(profile = Some(name)))
       case ("setQueryTimestamp", List(time: java.lang.Long))          =>
         boundStatement(request.copy(timestamp = Some(time.longValue)))
+      case ("setTimeout" | "setIdempotent", List(_))                                       => boundStatement(request)
+      case ("setToNull", List(column: String))                                             => withValue(request, column, null)
       case (setter, (column: String) :: value :: _) if setter.matches("set[A-Z][A-Za-z]+") =>
-        boundStatement(request.copy(statements = request.statements.map { statement =>
-          statement.copy(columns = statement.columns.updated(column, value))
-        }))
+        withValue(request, column, value)
     }
+
+  private def withValue(request: FakeRequest, column: String, value: Any): BoundStatement =
+    boundStatement(request.copy(statements = request.statements.map { statement =>
+      statement.copy(columns = statement.columns.updated(column, value))
+    }))
 
   /** Implements interfaces with a function that gets the name and the arguments of the called method. */
   private def proxy[T](interfaces: Class[?]*)(call: PartialFunction[(String, List[AnyRef]), AnyRef]): T = {

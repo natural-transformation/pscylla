@@ -16,37 +16,38 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
-import com.naturaltransformation.pekko.scylladb.TestEntity
+import scala.concurrent.duration._
+
 import com.naturaltransformation.pekko.scylladb.healthcheck.ScyllaHealthCheck
 
-import org.apache.pekko.actor.CoordinatedShutdown
-import org.apache.pekko.persistence.journal.Tagged
+import org.apache.pekko.actor.{ActorIdentity, ActorRef, ActorSystem, CoordinatedShutdown, Identify}
+
+/** An error that nobody expects, in the part of the journal that writes the tags. */
+object UnexpectedError {
+  def in(system: ActorSystem): Unit =
+    // An event is never null.
+    system.actorSelection("/system/pekko.persistence.scylladb.journal/tagWriters") !
+      TagWriters.WriteEvents(List(null), checkActor = false)
+}
 
 /**
- * What happens when the journal can't go on.
- *
- * Two persistent actors with the same id run at the same time, which is a mistake in an application. When their events
- * have the same tag, and are written together, the journal finds out that their order is not right. It stops then, and
+ * What happens when the journal can't go on. It stops after an unexpected error, to prevent any data corruption, and
  * doesn't start again.
  */
 abstract class JournalFailure(coordinatedShutdown: String) extends JournalSuite(s"""
       pekko.persistence.scylladb {
         coordinated-shutdown-on-error = $coordinatedShutdown
-        # The events of both actors wait for this long, and are then written together.
-        events-by-tag.flush-interval = 1s
         healthcheck.timeout = 20s
       }
     """) {
 
-  protected lazy val isHealthy = new ScyllaHealthCheck(system)
+  protected def hasStopped: Boolean = JournalStatus(system).hasStopped("pekko.persistence.scylladb")
 
-  protected def makeTheJournalStop(): Unit = {
-    val pid      = newPid()
-    val tag      = newTag()
-    val entities = List(start(pid), start(pid))
-    // Both events get sequence number 1.
-    entities.foreach(_ ! TestEntity.Persist(List(Tagged("one", Set(tag)))))
-    eventually(JournalStatus(system).hasStopped("pekko.persistence.scylladb") shouldBe true)
+  /** The journal starts when it is used for the first time. */
+  protected def startJournal(): ActorRef = {
+    persist(start(newPid()), "The journal is running.")
+    system.actorSelection("/system/pekko.persistence.scylladb.journal") ! Identify("journal")
+    expectMsgType[ActorIdentity].ref.get
   }
 }
 
@@ -55,8 +56,13 @@ class JournalFailureSpec extends JournalFailure(coordinatedShutdown = "off") {
   "A journal that has stopped after an unexpected error" must {
 
     "make the health check fail, so that the node can be replaced" in {
+      val isHealthy = new ScyllaHealthCheck(system)
+      val journal   = watch(startJournal())
       isHealthy().futureValue shouldBe true
-      makeTheJournalStop()
+
+      UnexpectedError.in(system)
+      expectTerminated(journal, 30.seconds)
+      hasStopped shouldBe true
       // The database still works. So a check that only asks the database would not notice anything.
       queries.session.selectOne("SELECT now() FROM system.local").futureValue should not be empty
       isHealthy().futureValue shouldBe false
@@ -71,10 +77,13 @@ class JournalFailureWithShutdownSpec extends JournalFailure(coordinatedShutdown 
 
     "shut down the application when that is configured" in {
       val shutdown = CoordinatedShutdown(system)
+      startJournal()
       shutdown.shutdownReason() shouldBe None
-      makeTheJournalStop()
-      eventually(shutdown.shutdownReason() shouldBe Some(ScyllaJournalUnexpectedError))
+
+      UnexpectedError.in(system)
       system.whenTerminated.futureValue
+      shutdown.shutdownReason() shouldBe Some(ScyllaJournalUnexpectedError)
+      hasStopped shouldBe true
     }
   }
 }

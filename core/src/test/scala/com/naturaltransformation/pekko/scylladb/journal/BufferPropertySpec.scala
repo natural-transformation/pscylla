@@ -17,7 +17,7 @@
 package com.naturaltransformation.pekko.scylladb.journal
 
 import com.naturaltransformation.pekko.scylladb.journal.FakeTagStorage.eventAt
-import com.naturaltransformation.pekko.scylladb.{PersistenceId, Second, TagPidSequenceNr}
+import com.naturaltransformation.pekko.scylladb.{PersistenceId, PropertyChecks, Second, TagPidSequenceNr}
 
 import org.apache.pekko.actor.{ActorRef, ActorSystem}
 import org.apache.pekko.testkit.{TestKit, TestProbe}
@@ -26,7 +26,6 @@ import org.scalacheck.Gen
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 object BufferPropertySpec {
   type Numbered = (PersistenceId, TagPidSequenceNr)
@@ -47,7 +46,7 @@ object BufferPropertySpec {
 }
 
 /** Uses buffers in the same way as [[TagWriter]], with random events, failures and restarts of persistent actors. */
-class BufferPropertySpec extends AnyWordSpec with Matchers with ScalaCheckPropertyChecks with BeforeAndAfterAll {
+class BufferPropertySpec extends AnyWordSpec with Matchers with PropertyChecks with BeforeAndAfterAll {
   import BufferPropertySpec._
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =

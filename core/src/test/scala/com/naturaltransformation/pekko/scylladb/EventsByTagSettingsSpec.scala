@@ -85,6 +85,12 @@ class EventsByTagSettingsSpec
     }
   }
 
+  "The maximum batch size" must {
+    "be rejected when it is 0, because nothing could be written" in {
+      an[IllegalArgumentException] should be thrownBy settings("max-message-batch-size = 0")
+    }
+  }
+
   "The bucket size" must {
 
     "be a day, an hour or a minute, in lower or upper case" in {

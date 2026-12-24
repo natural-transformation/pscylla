@@ -181,6 +181,13 @@ class EventsByPersistenceIdStageSpec
       probe.cancel()
     }
 
+    "fail when an event stays missing" in {
+      val messages = new FakeMessages(List(FakeEvent(1, 0), FakeEvent(3, 0)))
+      val probe    = events(messages, partitionSize = 10, refreshInterval = Some(20.millis)).runWith(TestSink[Long]())
+      probe.request(10).expectNext(1L)
+      probe.expectError().getMessage should include("Sequence number [2] still missing")
+    }
+
     "complete when it has reached the last sequence number that is wanted" in {
       val messages = new FakeMessages(List(FakeEvent(1, 0)))
       val probe    =

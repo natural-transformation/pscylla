@@ -68,12 +68,44 @@ class EventsByTagNewPersistenceIdSpec
       extraQueries(views) shouldBe 3 // two time buckets of the search, and after that the query goes on
     }
 
+    // The clock of the node that has written number 1 was ahead.
+    "be delivered after an earlier one with a higher offset, also in an old time bucket" in {
+      val overrides = s"${scanFor(Duration.Zero)}\n events-by-tag.eventual-consistency-delay = 300ms"
+      List(bucketsAgo(3), currentTime() - 60000).foreach { time =>
+        val views = newTable()
+        views.add(event("q", 1, time + 300), event("q", 2, time + 100), event("p", 1, time + 200))
+        all(current(views, overrides = overrides)).filter(_._1 == "q") shouldBe List("q" -> 1, "q" -> 2)
+      }
+    }
+
+    "be delivered after an earlier one that was written with a long delay" in {
+      val views     = newTable()
+      val start     = currentTime() - 60000
+      val overrides = s"""
+        ${scanFor(Duration.Zero)}
+        events-by-tag {
+          eventual-consistency-delay = 300ms
+          back-track { interval = 1s, period = 5s, long-interval = 120s, long-period = max }
+        }
+      """
+      views.add(event("q", 1, start + 1000), event("q", 2, start + 40000))
+      val events = probe(live(views, overrides = overrides)).expectNext("q" -> 1L, "q" -> 2L)
+      // The tag write of the first event had failed. The recovery of p writes it now, too late for a back track.
+      views.add(event("p", 1, start + 2000))
+      events.expectNoMessage(1500.millis)
+      views.add(event("p", 2, currentTime()))
+      events.expectNext("p" -> 1L, "p" -> 2L)
+      events.cancel()
+    }
+
     // The first events may have expired. A query that reads millions of old events must not look for all of them.
-    "be delivered right away when it is in an old time bucket, and the scan is switched off" in {
+    "be delivered right away when those of many others are gone" in {
       val views = newTable()
-      views.add(event("q", 7, bucketsAgo(3)), event("r", 5, bucketsAgo(2)), event("q", 8, bucketsAgo(1)))
-      all(current(views, overrides = scanFor(Duration.Zero))) shouldBe List("q" -> 7, "r" -> 5, "q" -> 8)
-      extraQueries(views) shouldBe 0
+      val pids  = (100 to 200).map(n => s"p-$n")
+      views.add(pids.zipWithIndex.map { case (pid, i) => event(pid, 7, bucketsAgo(3) + i) }: _*)
+      all(current(views, overrides = scanFor(Duration.Zero))) shouldBe pids.map(_ -> 7)
+      // Each search looks in two time buckets, and then the query goes on.
+      extraQueries(views) shouldBe 10 * 3
     }
   }
 

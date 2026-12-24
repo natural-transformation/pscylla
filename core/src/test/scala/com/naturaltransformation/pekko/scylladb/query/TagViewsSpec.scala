@@ -38,7 +38,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{Millis, Seconds, Span}
 import org.scalatest.wordspec.AnyWordSpecLike
 
-/** The queries of the tag_views table when the database fails now and then. */
+/** The queries of the tag_views table, also when the database fails now and then. */
 class TagViewsSpec
     extends TestKit(
       ActorSystem(
@@ -113,6 +113,22 @@ class TagViewsSpec
       val db    = new Database(failures = 0, FakeDb.failingPages(rows, DatabaseFailure, failures = 3, Nil))
       val first = firstPage(db).futureValue
       db.tagViews.nextPage("red", first).failed.futureValue shouldBe DatabaseFailure
+    }
+  }
+
+  "The positions of persistence ids" must {
+    // The clocks of two nodes differ, so the event with the lowest number doesn't have the lowest offset. If a query took the
+    // first one by offset, it would start after number 5 here, and drop that event as a duplicate.
+    "be those with the lowest and the highest number, and not with the first and the last offset" in {
+      val start                         = System.currentTimeMillis() / 3600000 * 3600000 // of a time bucket
+      def row(number: Long, time: Long) =
+        FakeDb.row("persistence_id" -> "p", "tag_pid_sequence_nr" -> number, "timestamp" -> Uuids.startOf(start + time))
+      val rows  = List(row(6, 1000), row(5, 1500), row(7, 2000), row(4, 2500))
+      def views = new Database(failures = 0, FakeDb.pages(rows)).tagViews
+
+      val (from, to) = (Uuids.startOf(start), Uuids.endOf(start + 5000))
+      views.firstPositions("tag", from, to).futureValue.view.mapValues(_.tagPidSequenceNr).toMap shouldBe Map("p" -> 4)
+      views.lastPositions("tag", from, to).futureValue.view.mapValues(_.tagPidSequenceNr).toMap shouldBe Map("p" -> 7)
     }
   }
 }

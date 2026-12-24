@@ -122,6 +122,16 @@ class DeletionSpec extends Deletion("""
       recover(pid) shouldBe allReplayed(1)
     }
 
+    "do nothing for zero and negative numbers" in {
+      val pid    = newPid()
+      val entity = withEvents(pid, 5)
+      List(0L, -1L, -990L).foreach(deleteTo(entity, _))
+      sequenceNrs(pid) shouldBe (1 to 5)
+      deletedTo(pid) shouldBe None
+      stop(entity)
+      recover(pid) shouldBe allReplayed(5)
+    }
+
     "not bring back events when it is repeated, or done again with a lower number" in {
       val pid    = newPid()
       val entity = withEvents(pid, 10)

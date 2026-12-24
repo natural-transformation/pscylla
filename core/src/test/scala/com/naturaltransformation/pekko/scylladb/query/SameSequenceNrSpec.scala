@@ -24,6 +24,8 @@ import scala.concurrent.duration._
 import com.datastax.oss.driver.api.core.cql.Row
 import com.typesafe.config.ConfigFactory
 
+import com.naturaltransformation.pekko.scylladb.PropertyChecks
+
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.stream.scaladsl.{Sink, Source}
 import org.apache.pekko.testkit.TestKit
@@ -32,7 +34,6 @@ import org.scalacheck.{Gen, Shrink}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpecLike
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 /**
  * Several events can have the same sequence number, for example when a write arrives long after it has failed. The
@@ -42,7 +43,7 @@ class SameSequenceNrSpec
     extends TestKit(ActorSystem("SameSequenceNrSpec"))
     with AnyWordSpecLike
     with Matchers
-    with ScalaCheckPropertyChecks
+    with PropertyChecks
     with BeforeAndAfterAll {
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =

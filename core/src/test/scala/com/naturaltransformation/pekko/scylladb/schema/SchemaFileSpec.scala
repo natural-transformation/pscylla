@@ -72,7 +72,7 @@ class SchemaFileSpec
     s"""-- The keyspaces and tables of pekko-scylladb with its default configuration.
        |--
        |-- This file has the statements of ScyllaSchema. Use that class to get them for your own configuration.
-       |-- SchemaFileSpec compares the two. Run it with the environment variable UPDATE_DOCS=1 to update this file.
+       |-- SchemaFileSpec compares the two. To update this file, run it with the environment variable UPDATE_DOCS=1 and sbt --server.
        |
        |-- ---- Keyspace of the journal ----
        |

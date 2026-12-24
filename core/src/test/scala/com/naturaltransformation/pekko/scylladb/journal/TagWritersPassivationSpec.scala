@@ -48,7 +48,8 @@ class TagWritersPassivationSpec extends TagWriterFixture {
     def expectNewWriter(): TestProbe = started.expectMsgType[TestProbe]
     def expectNoNewWriter(): Unit    = started.expectNoMessage(100.millis)
 
-    def write(event: Serialized): Unit = tagWriters ! WriteEvents(List(event), checkActor = false)
+    def write(event: Serialized, timeout: Timeout = 10.seconds): Unit =
+      tagWriters ! WriteEvents(List(event), checkActor = false, timeout)
 
     /** A writer that has done its work, and is now waiting for the message that tells it to stop. */
     def passivatingWriter(): TestProbe = {
@@ -125,6 +126,18 @@ class TagWritersPassivationSpec extends TagWriterFixture {
       next.expectMsg(TagWrite(List(e1)))
       next.reply(Status.Failure(DatabaseFailure))
       sender.expectMsg(Status.Failure(DatabaseFailure))
+    }
+
+    // A write can have more time than the 10 seconds that messages between these actors usually have.
+    "have the time that the sender gives them" in new PassivationSetup {
+      val writer = passivatingWriter()
+      write(e1, timeout = 60.seconds)
+      awaitHandled(tagWriters)
+      tagWriters.tell(CancelPassivateTagWriter("red"), writer.ref)
+      writer.expectMsg(TagWrite(List(e1)))
+      timePasses(15.seconds, tagWriters)
+      writer.reply(Done)
+      sender.expectMsg(Done)
     }
 
     "not be lost when the writer wants to stop a second time" in new PassivationSetup {

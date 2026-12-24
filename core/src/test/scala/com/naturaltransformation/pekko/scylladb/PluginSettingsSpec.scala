@@ -18,7 +18,7 @@ package com.naturaltransformation.pekko.scylladb
 
 import scala.concurrent.duration._
 
-import com.typesafe.config.ConfigException
+import com.typesafe.config.{ConfigException, ConfigFactory}
 
 import com.naturaltransformation.pekko.scylladb.cleanup.CleanupSettings
 import com.naturaltransformation.pekko.scylladb.reconciler.ReconciliationSettings
@@ -70,6 +70,14 @@ class PluginSettingsSpec
       supportAllPersistenceIds shouldBe true
       coordinatedShutdownOnError shouldBe false
       List(readProfile, writeProfile).distinct shouldBe List("pekko-persistence-scylladb-profile")
+    }
+
+    // Otherwise the circuit breaker opens because of recoveries that repair many tag writes.
+    "let the circuit breaker of the journal wait longer than a recovery" in {
+      val config  = ConfigFactory.load().getConfig("pekko.persistence")
+      val journal =
+        config.getConfig("scylladb.journal").withFallback(config.getConfig("journal-plugin-fallback"))
+      journal.getDuration("circuit-breaker.call-timeout") should be > journal.getDuration("recovery-event-timeout")
     }
 
     "be those of the documentation for the snapshot store" in {

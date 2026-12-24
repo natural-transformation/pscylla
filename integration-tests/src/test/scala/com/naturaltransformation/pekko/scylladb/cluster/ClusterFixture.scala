@@ -141,7 +141,7 @@ abstract class ClusterFixture
     DateTimeFormatter.ofPattern("yyyyMMdd'T'HH:mm").format(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5))
 
   // Cancel the tests one by one. If beforeAll did this, the suite would be aborted.
-  override def withFixture(test: NoArgTest): Outcome =
+  override protected def withFixture(test: NoArgTest): Outcome =
     if (ScyllaCluster.enabled) super.withFixture(test) else Canceled(ScyllaCluster.howToEnable)
 
   override protected def beforeAll(): Unit =
