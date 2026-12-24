@@ -80,8 +80,15 @@ trait TagFixtures { this: ScyllaSpec =>
   private lazy val serialization = new EventSerialization(system, bucketSize, async = false)
   private lazy val messages      = new EventWriter(plugin.session, plugin.statements, plugin.settings.journalSettings)
   private lazy val tagTables     = {
-    val settings = plugin.settings.journalSettings
-    new TagTables(plugin.session, plugin.statements, settings.writeProfile, settings.readProfile)
+    import plugin.settings.{eventsByTagSettings, journalSettings}
+    new TagTables(
+      system,
+      plugin.session,
+      plugin.statements,
+      eventsByTagSettings,
+      journalSettings.writeProfile,
+      journalSettings.readProfile
+    )
   }
 
   /** The same as `newSystem`, but it doesn't try to create the tables again. That is slow when the server is busy. */

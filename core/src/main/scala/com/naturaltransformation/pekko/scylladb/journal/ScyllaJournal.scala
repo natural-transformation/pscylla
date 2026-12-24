@@ -72,7 +72,8 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
   private val deletion    = new EventDeletion(session, statements, journalSettings, sequenceNrs, log)
   private val events      = new PersistenceIdEvents(session, statements, settings, journalSettings.readProfile)
 
-  private val tagTables                    = new TagTables(session, statements, journalSettings.writeProfile, journalSettings.readProfile)
+  private val tagTables =
+    new TagTables(system, session, statements, tagSettings, journalSettings.writeProfile, journalSettings.readProfile)
   private val tagWriters: Option[ActorRef] =
     Option.when(tagSettings.eventsByTagEnabled) {
       context.actorOf(

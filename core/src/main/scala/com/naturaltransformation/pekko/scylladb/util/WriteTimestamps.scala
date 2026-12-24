@@ -28,4 +28,7 @@ private[scylladb] final class WriteTimestamps(clock: () => Long = () => System.c
   private val last = new AtomicLong
 
   def next(): Long = last.updateAndGet(previous => math.max(previous + 1, clock() * 1000))
+
+  /** All timestamps after this one are higher than the given one, which another node has used. */
+  def atLeast(timestamp: Long): Unit = last.updateAndGet(previous => math.max(previous, timestamp))
 }

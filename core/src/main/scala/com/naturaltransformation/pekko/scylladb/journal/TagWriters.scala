@@ -78,7 +78,7 @@ private[scylladb] object TagWriters {
   private final case class EventsWritten(events: Seq[Serialized]) extends NoSerializationVerificationNeeded
 
   /** A message for a tag writer that is being stopped. */
-  private final case class PassivateBufferEntry(message: Any, response: Promise[Any])
+  private final case class PassivateBufferEntry(message: Any, timeout: Timeout, response: Promise[Any])
 }
 
 /**
@@ -223,6 +223,8 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
     }
     currentPersistentActors += (pid -> persistentActor)
     log.debug("Watching pid [{}] actor [{}]", pid, persistentActor)
+    // It is watched with another message when it had another persistence id before a restart.
+    context.unwatch(persistentActor)
     context.watchWith(persistentActor, PersistentActorTerminated(pid, persistentActor))
   }
 
@@ -320,7 +322,7 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
   private def askTagActor(tag: Tag, message: Any)(implicit timeout: Timeout): Future[Any] =
     passivatingTagActors.get(tag) match {
       case Some(buffer) =>
-        val entry = PassivateBufferEntry(message, Promise[Any]())
+        val entry = PassivateBufferEntry(message, timeout, Promise[Any]())
         passivatingTagActors = passivatingTagActors.updated(tag, buffer :+ entry)
         entry.response.future
       case None =>
@@ -344,5 +346,5 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
   }
 
   private def sendPassivateBuffer(tag: Tag, buffer: Vector[PassivateBufferEntry]): Unit =
-    buffer.foreach(entry => entry.response.completeWith(askTagActor(tag, entry.message)))
+    buffer.foreach(entry => entry.response.completeWith(askTagActor(tag, entry.message)(entry.timeout)))
 }

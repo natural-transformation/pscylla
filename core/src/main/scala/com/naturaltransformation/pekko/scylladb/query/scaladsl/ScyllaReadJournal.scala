@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.util.UUID
 
 import scala.collection.immutable
+import scala.concurrent.duration._
 import scala.concurrent.{ExecutionContext, Future}
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
@@ -26,6 +27,7 @@ import com.naturaltransformation.pekko.scylladb.query._
 import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
 
 import org.apache.pekko.actor.ExtendedActorSystem
+import org.apache.pekko.event.Logging
 import org.apache.pekko.persistence.query._
 import org.apache.pekko.persistence.query.scaladsl._
 import org.apache.pekko.persistence.{Persistence, PersistentRepr}
@@ -72,6 +74,13 @@ final class ScyllaReadJournal private[query] (system: ExtendedActorSystem, confi
   import plugin.settings.{eventsByTagSettings, querySettings}
 
   private implicit val ec: ExecutionContext = system.dispatchers.lookup(querySettings.pluginDispatcher)
+
+  if (eventsByTagSettings.eventsByTagEnabled && eventsByTagSettings.eventualConsistency < 2.seconds)
+    Logging(system, classOf[ScyllaReadJournal]).warning(
+      "[{}.events-by-tag.eventual-consistency-delay] is [{}]. Queries by tag can miss events when it is below 2 seconds.",
+      plugin.configPath,
+      eventsByTagSettings.eventualConsistency
+    )
 
   // event adapters are defined in the write section
   private val eventAdapters = Persistence(system).adaptersFor(s"${plugin.configPath}.journal")
@@ -189,8 +198,12 @@ final class ScyllaReadJournal private[query] (system: ExtendedActorSystem, confi
 
   private def tagEnvelopes: Flow[TagViewRow, EventEnvelope, NotUsed] =
     Flow[TagViewRow]
-      .mapAsync(querySettings.deserializationParallelism)(event => serialization.persistentReprAndOffset(event.row))
-      .mapConcat { case (event, offset) => toEnvelopes(event, offset) }
+      .mapAsync(querySettings.deserializationParallelism) { found =>
+        serialization.persistentReprAndOffset(found.row).map { case (event, written) =>
+          toEnvelopes(event, written, offset = found.resumeFrom.fold(written)(TimeBasedUUID(_)))
+        }
+      }
+      .mapConcat(identity)
 
   /**
    * `eventsByPersistenceId` is used to retrieve a stream of events for a particular persistenceId.
@@ -222,7 +235,7 @@ final class ScyllaReadJournal private[query] (system: ExtendedActorSystem, confi
   ): Source[EventEnvelope, NotUsed] =
     eventsOfPersistenceId
       .live(persistenceId, fromSequenceNr, toSequenceNr)(serialization.persistentReprAndOffset)
-      .mapConcat { case (event, offset) => toEnvelopes(event, offset) }
+      .mapConcat { case (event, written) => toEnvelopes(event, written, offset = written) }
       .named(s"eventsByPersistenceId-$persistenceId")
 
   /**
@@ -237,7 +250,7 @@ final class ScyllaReadJournal private[query] (system: ExtendedActorSystem, confi
   ): Source[EventEnvelope, NotUsed] =
     eventsOfPersistenceId
       .current(persistenceId, fromSequenceNr, toSequenceNr)(serialization.persistentReprAndOffset)
-      .mapConcat { case (event, offset) => toEnvelopes(event, offset) }
+      .mapConcat { case (event, written) => toEnvelopes(event, written, offset = written) }
       .named(s"currentEventsByPersistenceId-$persistenceId")
 
   /**
@@ -264,9 +277,18 @@ final class ScyllaReadJournal private[query] (system: ExtendedActorSystem, confi
   override def currentPersistenceIds(): Source[String, NotUsed] =
     allPersistenceIds.current().named("currentPersistenceIds")
 
-  /** An event adapter can turn one stored event into any number of events. */
-  private def toEnvelopes(event: PersistentRepr, offset: TimeBasedUUID): immutable.Iterable[EventEnvelope] =
+  /**
+   * An event adapter can turn one stored event into any number of events.
+   *
+   * @param written when the event was written
+   * @param offset from where a new query can go on after this event
+   */
+  private def toEnvelopes(
+    event: PersistentRepr,
+    written: TimeBasedUUID,
+    offset: TimeBasedUUID
+  ): immutable.Iterable[EventEnvelope] =
     eventAdapters.get(event.payload.getClass).fromJournal(event.payload, event.manifest).events.map { payload =>
-      EventEnvelope(offset, event.persistenceId, event.sequenceNr, payload, timestampFrom(offset), event.metadata)
+      EventEnvelope(offset, event.persistenceId, event.sequenceNr, payload, timestampFrom(written), event.metadata)
     }
 }

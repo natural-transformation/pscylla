@@ -58,8 +58,9 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
   import plugin.settings.eventsByTagSettings
   import plugin.{session, statements}
 
-  private val tagTables = new TagTables(session, statements, settings.writeProfile, settings.readProfile)
-  private val tagViews  = new TagViews(system, session, statements, eventsByTagSettings, settings.readProfile)
+  private val tagTables =
+    new TagTables(system, session, statements, eventsByTagSettings, settings.writeProfile, settings.readProfile)
+  private val tagViews = new TagViews(system, session, statements, eventsByTagSettings, settings.readProfile)
 
   /**
    * Scans the given tag and deletes all events for the provided persistence ids.
@@ -70,6 +71,14 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
    * delete several persistence ids at once.
    */
   def deleteTagViewForPersistenceIds(persistenceIds: Set[String], tag: String): Future[Done] =
+    deleteTagViewForPersistenceIds(persistenceIds, tag, keepProgress = false)
+
+  /** INTERNAL API */
+  private[scylladb] def deleteTagViewForPersistenceIds(
+    persistenceIds: Set[String],
+    tag: String,
+    keepProgress: Boolean
+  ): Future[Done] =
     for {
       _ <- tagViews
              .positions(
@@ -85,7 +94,10 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
              .runWith(Sink.ignore)
       // Not all at once, because the driver refuses too many requests at the same time.
       _ <- Source(persistenceIds)
-             .mapAsync(10)(pid => tagTables.deleteProgress(tag, pid).zip(tagTables.deleteScanning(pid)))
+             .mapAsync(10) { pid =>
+               val progress = if (keepProgress) Future.successful(Done) else tagTables.deleteProgress(tag, pid)
+               progress.zip(tagTables.deleteScanning(pid))
+             }
              .runWith(Sink.ignore)
     } yield Done
 

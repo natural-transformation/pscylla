@@ -231,8 +231,13 @@ private[scylladb] final class EventsByTagStage(
        * That is suspicious when the query is in the current time bucket, because the numbers of the events after an
        * offset have been looked up before the query. In the past any number is fine.
        */
-      private def mayBeFirst: Boolean =
-        settings.newPersistenceIdScanTimeout == Duration.Zero || start.usingOffset && currentBucket.inPast
+      private def mayBeFirst: Boolean = {
+        val withoutScan = settings.newPersistenceIdScanTimeout == Duration.Zero
+        // The first events may have expired. So don't look for them all the time while the query reads old events.
+        if (currentBucket.inPast) withoutScan || start.usingOffset
+        // Without an offset all events are wanted. Number 1 must be there, so look for it at least once.
+        else withoutScan && (start.usingOffset || known.anyForgotten)
+      }
 
       private def queryFinished(): Unit = {
         state = Idle
@@ -310,6 +315,12 @@ private[scylladb] final class EventsByTagStage(
       }
 
       private def searchFinished(finished: MissingEventsSearch): Unit = {
+        if (finished.required.nonEmpty)
+          log.warning(
+            "[{}] Going on without events that have not been found. They may have expired, or they were deleted: {}",
+            tag,
+            finished.required.view.mapValues(numbers => s"${numbers.min} to ${numbers.max}").toMap
+          )
         // Set the positions to those after the events that are found. This is important
         // if another back track happens before all the events are delivered
         known = known.updated(finished.positions, now())
@@ -364,7 +375,7 @@ private[scylladb] final class EventsByTagStage(
       private def subscribeToNotifications(): Unit =
         Try {
           val self = getStageActor {
-            // No point in polling because of an event that the next regular poll finds, or more often than every 10 ms
+            // Only useful when the event is visible before the next regular poll. Don't poll more often than every 10 ms.
             case (_, `tag`) if settings.eventualConsistency < querySettings.refreshInterval =>
               scheduleOnce(TagNotification(now() / 10), settings.eventualConsistency.max(1.milli))
             case _ =>

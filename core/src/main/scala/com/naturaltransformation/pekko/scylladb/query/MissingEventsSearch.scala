@@ -15,6 +15,8 @@ import java.util.UUID
 
 import scala.concurrent.duration.Deadline
 
+import com.datastax.oss.driver.api.core.uuid.Uuids
+
 import com.naturaltransformation.pekko.scylladb.journal.TimeBucket
 import com.naturaltransformation.pekko.scylladb.query.MissingEventsSearch._
 import com.naturaltransformation.pekko.scylladb.util.TimeUuids
@@ -37,6 +39,8 @@ import com.naturaltransformation.pekko.scylladb.{BucketSize, PersistenceId, TagP
  * @param continueFrom offset where the query goes on when the search is over
  * @param requiredDeadline until when to look for the required events. The query fails if they are not found.
  * @param optionalDeadline until when to look for the optional events
+ * @param mayHaveExpired persistence ids that the query has not seen before. When their events are not found in time, then
+ *                       it goes on without them, because there may be a time to live.
  */
 private[scylladb] final case class MissingEventsSearch(
   found: List[TagViewRow],
@@ -48,7 +52,8 @@ private[scylladb] final case class MissingEventsSearch(
   positions: Map[PersistenceId, TagPosition],
   continueFrom: UUID,
   requiredDeadline: Deadline,
-  optionalDeadline: Deadline
+  optionalDeadline: Deadline,
+  mayHaveExpired: Set[PersistenceId] = Set.empty
 ) {
 
   /** Takes the event if it is one of those that are searched. */
@@ -84,7 +89,8 @@ private[scylladb] final case class MissingEventsSearch(
   /** What to do now. `None` means that the search is not over. */
   def outcome: Option[Outcome] =
     if (isComplete || required.isEmpty && optionalDeadline.isOverdue()) Some(Finished)
-    else if (required.nonEmpty && requiredDeadline.isOverdue()) Some(Failed)
+    else if (required.nonEmpty && requiredDeadline.isOverdue())
+      Some(if (required.keySet.subsetOf(mayHaveExpired)) Finished else Failed)
     else None
 
   /** The deadline that decides about the outcome. */
@@ -97,7 +103,16 @@ private[scylladb] final case class MissingEventsSearch(
   def result: List[TagViewRow] = {
     val byOffset = found.sortBy(_.offset)(TimeUuids.ordering)
     val byNumber = byOffset.groupBy(_.persistenceId).view.mapValues(_.sortBy(_.tagPidSequenceNr).iterator).toMap
-    byOffset.map(event => byNumber(event.persistenceId).next())
+    // An application may save the offset of any event, and go on from there. So never give it one that skips others.
+    byOffset
+      .map(event => byNumber(event.persistenceId).next())
+      .foldRight((List.empty[TagViewRow], Option.empty[UUID])) { case (event, (later, lowest)) =>
+        val resumeFrom = lowest.filter(TimeUuids.ordering.lt(_, event.offset)).map { offset =>
+          Uuids.startOf(Uuids.unixTimestamp(offset) - 1)
+        }
+        (event.copy(resumeFrom = resumeFrom) :: later, Some(lowest.fold(event.offset)(TimeUuids.min(_, event.offset))))
+      }
+      ._1
   }
 
   private def firstBucket: TimeBucket = TimeBucket(to, bucket.bucketSize)
@@ -191,7 +206,8 @@ private[scylladb] object MissingEventsSearch {
       positions = last,
       continueFrom = query,
       requiredDeadline,
-      optionalDeadline
+      optionalDeadline,
+      mayHaveExpired = last.keySet -- known.keySet
     )
   }
 }

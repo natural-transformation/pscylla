@@ -202,12 +202,16 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
    * Events in `messages` (journal) table are not deleted and snapshots are not deleted.
    */
   def deleteAllTaggedEvents(persistenceId: String): Future[Done] =
+    deleteTaggedEvents(persistenceId, keepNumbers = false)
+
+  /** @param keepNumbers whether new events are numbered on. Queries drop them if they get numbers that have been used. */
+  private def deleteTaggedEvents(persistenceId: String, keepNumbers: Boolean): Future[Done] =
     tagsOf(persistenceId).flatMap { all =>
       all.foldLeft(FutureDone) { (previous, tag) =>
         previous.flatMap { _ =>
           // This reads the whole tag, so the timeout for single operations doesn't make sense.
           run(s"delete events of [$persistenceId] with tag [$tag] from the tag view", withTimeout = false) {
-            tags.deleteTagViewForPersistenceIds(Set(persistenceId), tag)
+            tags.deleteTagViewForPersistenceIds(Set(persistenceId), tag, keepNumbers)
           }
         }
       }
@@ -265,7 +269,7 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
     for {
       _ <- deleteAllEvents(persistenceId, neverUsePersistenceIdAgain)
       _ <- deleteAllSnapshots(persistenceId)
-      _ <- deleteAllTaggedEvents(persistenceId)
+      _ <- deleteTaggedEvents(persistenceId, keepNumbers = !neverUsePersistenceIdAgain)
     } yield Done
 
   /**

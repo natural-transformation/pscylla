@@ -29,13 +29,19 @@ import org.apache.pekko.event.Logging
 import org.apache.pekko.stream.Materializer
 import org.apache.pekko.stream.scaladsl.Source
 
-/** INTERNAL API: a row of the tag_views table. */
+/**
+ * INTERNAL API: a row of the tag_views table.
+ *
+ * @param resumeFrom from where a new query can go on after this event, when that is not its offset. Events with lower
+ *                   offsets are delivered after it then.
+ */
 private[scylladb] final case class TagViewRow(
   persistenceId: PersistenceId,
   sequenceNr: SequenceNr,
   offset: UUID,
   tagPidSequenceNr: TagPidSequenceNr,
-  row: Row
+  row: Row,
+  resumeFrom: Option[UUID] = None
 ) {
   // don't include row
   override def toString: String =

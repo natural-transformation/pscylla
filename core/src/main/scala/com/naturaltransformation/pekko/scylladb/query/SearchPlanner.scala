@@ -40,10 +40,7 @@ private[query] final class SearchPlanner(start: EventsByTagStage.Start, settings
       MissingEventsSearch.before(
         event,
         last.map(_.tagPidSequenceNr),
-        // The clock of another node may be behind. Then the missing event can have a lower offset than the last one.
-        from = last.fold(startOfSearch(query)) { position =>
-          Uuids.startOf(Uuids.unixTimestamp(position.offset) - settings.eventualConsistency.toMillis)
-        },
+        from = last.fold(startOfSearch(query))(startAfter),
         to = endOfSearch(event.offset),
         settings.bucketSize,
         requiredDeadline = Deadline.now + settings.eventsByTagGapTimeout,
@@ -85,7 +82,7 @@ private[query] final class SearchPlanner(start: EventsByTagStage.Start, settings
         waiting,
         // for new persistence ids look all the way back to the start of the previous bucket
         from = delayed.keys
-          .map(known.get(_).fold(startOfSearch(query))(_.offset))
+          .map(known.get(_).fold(startOfSearch(query))(startAfter))
           .foldLeft(scannedFrom)(TimeUuids.min),
         to = endOfSearch(delayed.values.map(_.offset).reduce(TimeUuids.max)),
         query,
@@ -99,6 +96,10 @@ private[query] final class SearchPlanner(start: EventsByTagStage.Start, settings
   /** Missing events are not looked for before the start of the previous bucket, or before the start of the query. */
   private def startOfSearch(query: UUID): UUID =
     TimeUuids.max(Uuids.startOf(TimeBucket(query, settings.bucketSize).previous(1).key), start.offset)
+
+  /** The clock of another node may be behind. Then the missing event can have a lower offset than the last one. */
+  private def startAfter(last: TagPosition): UUID =
+    Uuids.startOf(Uuids.unixTimestamp(last.offset) - settings.eventualConsistency.toMillis)
 
   /**
    * The clock of the node that has written the missing events may be ahead. Then they can have a higher offset than the

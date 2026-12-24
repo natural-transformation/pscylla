@@ -22,8 +22,16 @@ import com.datastax.oss.driver.api.core.cql.{BatchStatement, BatchType, BoundSta
 import com.naturaltransformation.pekko.scylladb.serialization.PayloadSerialization
 import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
 import com.naturaltransformation.pekko.scylladb.util.WriteTimestamps
-import com.naturaltransformation.pekko.scylladb.{PersistenceId, SequenceNr, Tag, TagPidSequenceNr}
+import com.naturaltransformation.pekko.scylladb.{
+  EventsByTagSettings,
+  PersistenceId,
+  Retries,
+  SequenceNr,
+  Tag,
+  TagPidSequenceNr
+}
 
+import org.apache.pekko.actor.{ActorSystem, Scheduler}
 import org.apache.pekko.stream.scaladsl.Source
 import org.apache.pekko.{Done, NotUsed}
 
@@ -53,8 +61,10 @@ private[scylladb] trait TagStorage {
 
 /** INTERNAL API: reads and writes the tables of events by tag. */
 private[scylladb] final class TagTables(
+  system: ActorSystem,
   session: ScyllaSession,
   statements: JournalStatements,
+  settings: EventsByTagSettings,
   writeProfile: String,
   readProfile: String
 )(implicit ec: ExecutionContext)
@@ -67,6 +77,8 @@ private[scylladb] final class TagTables(
   private val selectTagScanning = session.prepareOnce(statements.selectTagScanningForPersistenceId)
   private val deleteTagView     = session.prepareOnce(statements.deleteTagView)
   private val timestamps        = new WriteTimestamps
+
+  private implicit val scheduler: Scheduler = system.scheduler
 
   /** Prepares the statements of the journal, to be ready for the first write and recovery. */
   def initialize(): Unit =
@@ -83,13 +95,18 @@ private[scylladb] final class TagTables(
     // The next progress is written without waiting for this one, so decide now that this one is older. The driver would
     // do that when it sends the write, and once more when it sends the write to a second node because the first one
     // doesn't answer. Then old progress could win, and the next recovery would use numbers again.
-    val timestamp = timestamps.next()
-    insertTagProgress.futureResult().flatMap { ps =>
+    val timestamp             = timestamps.next()
+    def write(): Future[Done] = insertTagProgress.futureResult().flatMap { ps =>
       execute(
         ps.bind(progress.persistenceId, tag, progress.sequenceNr: JLong, progress.tagPidSequenceNr: JLong, offset)
           .setQueryTimestamp(timestamp)
       )
     }
+    val written = write()
+    // The next recovery finds these events again, but not when they have been deleted by then. So go on trying in the
+    // background. That can't replace newer progress, because the timestamp stays the same.
+    written.failed.foreach(_ => Retries.retry(settings.retrySettings, onFailure = (_, _, _) => ())(() => write()))
+    written
   }
 
   override def writeScanning(persistenceId: PersistenceId, sequenceNr: SequenceNr): Future[Done] =
@@ -101,6 +118,8 @@ private[scylladb] final class TagTables(
       ps   <- selectTagProgress.futureResult()
       rows <- session.selectAll(ps.bind(persistenceId).setExecutionProfileName(readProfile))
     } yield rows.map { row =>
+      // The clock of the node that has written this may be ahead. The next progress must win against it.
+      timestamps.atLeast(row.getLong("written"))
       row.getString("tag") ->
         TagProgress(persistenceId, row.getLong("sequence_nr"), row.getLong("tag_pid_sequence_nr"))
     }.toMap
@@ -130,7 +149,10 @@ private[scylladb] final class TagTables(
     }
 
   def deleteProgress(tag: Tag, persistenceId: PersistenceId): Future[Done] =
-    prepareAndExecute(statements.deleteTagProgress, persistenceId, tag)
+    // See readProgress. A delete with an earlier time would do nothing.
+    session.prepare(statements.deleteTagProgress).flatMap { ps =>
+      execute(ps.bind(persistenceId, tag).setQueryTimestamp(timestamps.next()))
+    }
 
   /** The next recovery of the persistence id then looks at all events to find missing tag writes. */
   def deleteScanning(persistenceId: PersistenceId): Future[Done] =

@@ -11,8 +11,11 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
+import java.util.concurrent.ConcurrentHashMap
+
 import scala.concurrent.duration._
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.{ExecutionContext, Future, Promise}
+import scala.util.control.NoStackTrace
 
 import com.naturaltransformation.pekko.scylladb.journal.TagWriters._
 import com.naturaltransformation.pekko.scylladb.query.PersistenceIdEvents
@@ -43,6 +46,21 @@ private[scylladb] object TagRecovery {
         last => Some(last)
       )
       .collect { case Some(event) => event }
+
+  /** Splits the events without changing their order, so that no part has events of more than `max` time buckets. */
+  def byTimeBuckets(events: Seq[Serialized], max: Int): Seq[Seq[Serialized]] = {
+    val buckets = events.map(_.timeBucket)
+    // How many times the time bucket has changed before each event
+    val changes = buckets.zip(buckets.drop(1)).scanLeft(0) { case (count, (one, next)) =>
+      if (one == next) count else count + 1
+    }
+    events.zip(changes).groupMap(_._2 / max)(_._1).toVector.sortBy(_._1).map(_._2)
+  }
+
+  /** Nobody waits for the recovery any more. */
+  private final class ActorStoppedException(persistenceId: PersistenceId)
+      extends RuntimeException(s"Persistent actor [$persistenceId] stopped during recovery")
+      with NoStackTrace
 }
 
 /**
@@ -65,12 +83,18 @@ private[scylladb] final class TagRecovery(
   // used for local asks
   private implicit val timeout: Timeout = Timeout(10.seconds)
 
-  // Events of different time buckets can't be written together. So a group of events can need as many writes, one after
-  // the other, and other persistence ids can use the same tag.
+  // A tag writer does one write after the other, and many persistence ids can use the same tag.
   private val writeTimeout = Timeout(1.minute)
 
   // Wait until this many events have been written before reading more. That limits how much the tag writers buffer.
   private val eventsAtATime = 1000
+
+  // Every time bucket needs a write of its own. Other persistent actors that use the same tag have to wait for them, but
+  // they stop after `tag-write-timeout`. So don't let a tag writer have more than this many of them at the same time.
+  private val timeBucketsAtATime = 10
+
+  // The last recovery of each persistence id, until it has ended.
+  private val running = new ConcurrentHashMap[PersistenceId, Future[Done]]
 
   /**
    * Prepares the tag writers for a persistent actor that starts, and repairs its missing tag writes.
@@ -78,12 +102,28 @@ private[scylladb] final class TagRecovery(
    * This must be done before the actor persists events, also when it doesn't replay any. Otherwise new events are
    * numbered from 1 again, and queries drop them as duplicates.
    *
-   * The circuit breaker of the journal gives up after 10 seconds (`call-timeout`). When a repair needs longer, the actor
-   * stops, and its next recovery goes on from the saved position.
+   * A persistent actor gives up after `recovery-event-timeout` (30 seconds). When a repair needs longer, the next recovery
+   * goes on from the saved position.
    *
    * @param highest the highest sequence number that has been used, or 0 for a new persistence id
    */
-  def recover(persistenceId: PersistenceId, persistentActor: ActorRef, highest: SequenceNr): Future[Done] =
+  def recover(persistenceId: PersistenceId, persistentActor: ActorRef, highest: SequenceNr): Future[Done] = {
+    // Nothing stops a recovery when its persistent actor stops. Two of them at the same time would write the same events
+    // with different numbers. So wait for the last one. It ends soon, because its next write is refused.
+    val ended  = Promise[Done]()
+    val last   = Option(running.put(persistenceId, ended.future)).getOrElse(FutureDone)
+    val result = last.flatMap(_ => start(persistenceId, persistentActor, highest)).recover {
+      // This is not a failure of the database, so the circuit breaker of the journal must not count it.
+      case _: TagRecovery.ActorStoppedException => Done
+    }
+    result.onComplete { _ =>
+      running.remove(persistenceId, ended.future)
+      ended.success(Done)
+    }
+    result
+  }
+
+  private def start(persistenceId: PersistenceId, persistentActor: ActorRef, highest: SequenceNr): Future[Done] =
     for {
       _ <- tagWriters ? PersistentActorStarting(persistenceId, persistentActor)
       // the journal can be used without an actor, for example by the typed EventWriter
@@ -93,8 +133,10 @@ private[scylladb] final class TagRecovery(
 
   private def repair(persistenceId: PersistenceId, highest: SequenceNr, hasActor: Boolean): Future[Done] =
     for {
-      progress  <- resetTagWriters(persistenceId)
+      // Read the position first. It is saved after the progress. So the progress that is read here includes everything up to
+      // the position, also when the node that had the persistence id before is just saving both.
       scannedTo <- tables.readScanning(persistenceId)
+      progress  <- resetTagWriters(persistenceId)
       _         <- writeMissing(persistenceId, progress, scannedTo.getOrElse(1L), highest, checkActor = hasActor)
     } yield Done
 
@@ -162,13 +204,13 @@ private[scylladb] final class TagRecovery(
     checkActor: Boolean,
     awaitProgress: Boolean = false
   ): Future[Done] =
-    if (missing.isEmpty) FutureDone
-    else {
-      log.debug("[{}] Writing [{}] events that are missing in tag_views", persistenceId, missing.size)
-      tagWriters.ask(WriteEvents(missing, checkActor, writeTimeout, awaitProgress))(writeTimeout).flatMap {
-        case ActorNotRunning =>
-          Future.failed(new IllegalStateException(s"Persistent actor [$persistenceId] stopped during recovery"))
-        case _ => FutureDone
+    TagRecovery.byTimeBuckets(missing, timeBucketsAtATime).foldLeft(FutureDone) { (previous, events) =>
+      previous.flatMap { _ =>
+        log.debug("[{}] Writing [{}] events that are missing in tag_views", persistenceId, events.size)
+        tagWriters.ask(WriteEvents(events, checkActor, writeTimeout, awaitProgress))(writeTimeout).flatMap {
+          case ActorNotRunning => Future.failed(new TagRecovery.ActorStoppedException(persistenceId))
+          case _               => FutureDone
+        }
       }
     }
 }

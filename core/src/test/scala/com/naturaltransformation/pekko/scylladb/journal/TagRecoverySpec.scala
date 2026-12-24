@@ -68,7 +68,7 @@ class TagRecoverySpec
   private class Node(db: FakeTagTables) {
     private val session =
       new ScyllaSession(() => scala.concurrent.Future.successful(db.driver.session))(system, dispatcher)
-    private val tables        = new TagTables(session, statements, "w", "r")
+    private val tables        = new TagTables(system, session, statements, settings.eventsByTagSettings, "w", "r")
     private val events        = new PersistenceIdEvents(session, statements, settings, "r")
     private val serialization =
       new EventSerialization(system, settings.eventsByTagSettings.bucketSize, async = false)

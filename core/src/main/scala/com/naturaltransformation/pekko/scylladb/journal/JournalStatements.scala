@@ -112,8 +112,10 @@ private[scylladb] final class JournalStatements(settings: PluginSettings) {
     s"""INSERT INTO $tagWriteProgress (persistence_id, tag, sequence_nr, tag_pid_sequence_nr, offset)
        |VALUES (?, ?, ?, ?, ?)""".stripMargin
 
+  /** `written` is the timestamp of the write, in microseconds. */
   def selectTagProgressForPersistenceId: String =
-    s"SELECT tag, sequence_nr, tag_pid_sequence_nr FROM $tagWriteProgress WHERE persistence_id = ?"
+    s"""SELECT tag, sequence_nr, tag_pid_sequence_nr, WRITETIME(sequence_nr) AS written
+       |FROM $tagWriteProgress WHERE persistence_id = ?""".stripMargin
 
   /** Reads the whole table, see `selectDistinctPersistenceIds`. */
   def selectAllTags: String = s"SELECT tag FROM $tagWriteProgress BYPASS CACHE"

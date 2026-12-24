@@ -126,8 +126,8 @@ new Cleanup(system).cleanupBeforeSnapshot("cart-1", nrSnapshotsToKeep = 2)
 
 `Reconciliation` rebuilds the `tag_views` and `all_persistence_ids` tables from the journal. Use it when the application is
 not running. A persistent actor also repairs its own tagged events when it starts. But when many are missing, for example
-because `events-by-tag` has just been enabled for a large journal, that can take longer than the circuit breaker allows.
-Then the actor needs several attempts.
+because `events-by-tag` has just been enabled for a large journal, that can take longer than Pekko waits for a recovery
+(`recovery-event-timeout`, 30 seconds). Then the actor needs several attempts.
 
 ## Health check
 

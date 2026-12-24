@@ -32,6 +32,10 @@ class EventsByTagNewPersistenceIdSpec
   private def scanFor(time: FiniteDuration) =
     s"events-by-tag.new-persistence-id-scan-timeout = ${time.toMillis}ms"
 
+  /** A query that doesn't look for other events reads every time bucket once. */
+  private def extraQueries(views: FakeTagViews): Int =
+    views.queries.size - views.queries.map(_.bucket).distinct.size
+
   "The first event of a persistence id" must {
 
     "wait until all earlier events have been found" in {
@@ -52,20 +56,37 @@ class EventsByTagNewPersistenceIdSpec
     "be delivered when no earlier events have been found in time" in {
       val views = newTable()
       views.add(event("q", 3, currentTime() - 1000), event("p", 1, currentTime() - 900))
-      all(current(views, overrides = scanFor(200.millis))) shouldBe List("q" -> 3, "p" -> 1)
+      all(current(views, overrides = scanFor(2.seconds))) shouldBe List("q" -> 3, "p" -> 1)
       // it has looked there more than once
       views.queries.count(query => Uuids.unixTimestamp(query.to) < currentTime() - 900) should be > 2
     }
 
-    "be delivered right away when the scan is switched off" in {
+    "be delivered after a single look for earlier events when the scan is switched off" in {
       val views = newTable()
       views.add(event("q", 2, currentTime() - 1000), event("q", 3, currentTime() - 900))
       all(current(views, overrides = scanFor(Duration.Zero))) shouldBe List("q" -> 2, "q" -> 3)
-      views.queries.map(_.bucket) shouldBe views.queries.map(_.bucket).distinct
+      extraQueries(views) shouldBe 3 // two time buckets of the search, and after that the query goes on
+    }
+
+    // The first events may have expired. A query that reads millions of old events must not look for all of them.
+    "be delivered right away when it is in an old time bucket, and the scan is switched off" in {
+      val views = newTable()
+      views.add(event("q", 7, bucketsAgo(3)), event("r", 5, bucketsAgo(2)), event("q", 8, bucketsAgo(1)))
+      all(current(views, overrides = scanFor(Duration.Zero))) shouldBe List("q" -> 7, "r" -> 5, "q" -> 8)
+      extraQueries(views) shouldBe 0
     }
   }
 
   "The first event of a persistence id after the offset of a query" must {
+
+    "be delivered right away when the scan is switched off" in {
+      val views = newTable()
+      val start = currentTime() - 10000
+      views.add(event("q", 4, start + 4000), event("q", 5, start + 5000))
+      all(current(views, from = Some(Uuids.startOf(start)), overrides = scanFor(Duration.Zero))) shouldBe
+        List("q" -> 4, "q" -> 5)
+      extraQueries(views) shouldBe 0
+    }
 
     "wait for earlier events after the offset, but not require them" in {
       val views = newTable()

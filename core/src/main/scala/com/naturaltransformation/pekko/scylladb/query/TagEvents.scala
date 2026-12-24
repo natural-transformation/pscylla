@@ -89,7 +89,14 @@ private[scylladb] final class TagEvents(system: ActorSystem, tagViews: TagViews,
     val now    = System.currentTimeMillis()
     val period = eventsByTagSettings.offsetScanning
     if (period > Duration.Zero && TimeBucket(now, eventsByTagSettings.bucketSize).within(offset))
-      after(period, system.scheduler)(tagViews.firstPositions(tag, offset, Uuids.endOf(now + period.toMillis))).map {
+      // The clock of another node may be ahead, see endOfSearch in SearchPlanner.
+      after(period, system.scheduler)(
+        tagViews.firstPositions(
+          tag,
+          offset,
+          Uuids.endOf(now + period.max(eventsByTagSettings.eventualConsistency).toMillis)
+        )
+      ).map {
         _.map { case (pid, first) =>
           // There is no event with this offset. It is only used to know where to search when events are missing.
           pid -> TagPosition(first.tagPidSequenceNr - 1, Uuids.startOf(Uuids.unixTimestamp(first.offset) - 1))

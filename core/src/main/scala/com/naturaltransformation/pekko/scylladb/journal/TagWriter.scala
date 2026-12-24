@@ -67,7 +67,9 @@ private[scylladb] object TagWriter {
       extends NoSerializationVerificationNeeded
 
   /** Reset tag pid sequence numbers to the given [[TagProgress]] and discard any messages for its persistence id. */
-  final case class ResetPersistenceId(tag: Tag, progress: TagProgress) extends NoSerializationVerificationNeeded
+  final case class ResetPersistenceId(tag: Tag, progress: TagProgress)
+      extends NoSerializationVerificationNeeded
+      with NotInfluenceReceiveTimeout
 
   /** Sent in response to a [[ResetPersistenceId]] */
   case object ResetPersistenceIdComplete
@@ -87,7 +89,7 @@ private[scylladb] object TagWriter {
   case object StopTagWriter
 
   /** Forget a persistence id, because its actor has stopped. */
-  final case class DropState(persistenceId: PersistenceId)
+  final case class DropState(persistenceId: PersistenceId) extends NotInfluenceReceiveTimeout
 
   /** What a batch contains of one persistence id. */
   private[journal] final case class PidProgress(
@@ -116,18 +118,6 @@ private[scylladb] object TagWriter {
           case None           => event.sequenceNr
         }
         summary.updated(event.persistenceId, PidProgress(from, event.sequenceNr, tagPidSequenceNr, event.timeUuid))
-    }
-
-  /** Numbers the events within the tag. It continues where the last event of the persistence id ended. */
-  private def assignTagPidSequenceNrs(
-    events: Seq[Serialized],
-    current: Map[PersistenceId, TagPidSequenceNr]
-  ): (Map[PersistenceId, TagPidSequenceNr], Seq[(Serialized, TagPidSequenceNr)]) =
-    events.foldLeft((current, Vector.empty[(Serialized, TagPidSequenceNr)])) { case ((sequenceNrs, numbered), event) =>
-      // Defaults to 1 as if recovery for a persistent Actor based its recovery
-      // on anything other than no progress then it sends a msg to the tag writer.
-      val next = sequenceNrs.getOrElse(event.persistenceId, 0L) + 1
-      (sequenceNrs.updated(event.persistenceId, next), numbered :+ (event -> next))
     }
 }
 
@@ -165,29 +155,26 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
       context.setReceiveTimeout(settings.stopTagWriterWhenIdle)
   }
 
-  override def receive: Receive = idle(Buffer.empty(settings.maxBatchSize), Map.empty)
+  override def receive: Receive = idle(Buffer.empty(settings.maxBatchSize), TagNumbers())
 
-  private def idle(buffer: Buffer, tagPidSequenceNrs: Map[PersistenceId, TagPidSequenceNr]): Receive = {
+  private def idle(buffer: Buffer, numbers: TagNumbers): Receive = {
     case DropState(pid) =>
       log.debug("Dropping state for pid: {}", pid)
       answerDropped(buffer, pid)
-      become(idle(buffer.remove(pid), tagPidSequenceNrs - pid))
+      become(idle(buffer.remove(pid), numbers.remove(pid)))
 
     case InternalFlush =>
       log.debug("Flushing")
-      if (buffer.nonEmpty) write(buffer, tagPidSequenceNrs)
+      if (buffer.nonEmpty) write(buffer, numbers)
 
     case Flush =>
       log.debug("External flush request from [{}], buffer size [{}].", sender(), buffer.size)
-      if (buffer.nonEmpty) write(buffer, tagPidSequenceNrs, awaitingFlush = List(sender()))
+      if (buffer.nonEmpty) write(buffer, numbers, awaitingFlush = List(sender()))
       else sender() ! FlushComplete
 
     case TagWrite(events, awaitProgress) =>
-      // checked before any tag pid sequence nrs are assigned so that a rejected write consumes none
-      if (bufferFull(buffer)) rejectWrite(buffer, sender())
-      else {
-        val (newSequenceNrs, numbered) = assignTagPidSequenceNrs(events, tagPidSequenceNrs)
-        flushIfRequired(buffer.add(AwaitingWrite(numbered, Some(sender()), awaitProgress)), newSequenceNrs)
+      accept(events, buffer, numbers).foreach { case (newNumbers, numbered) =>
+        flushIfRequired(buffer.add(AwaitingWrite(numbered, Some(sender()), awaitProgress)), newNumbers)
       }
 
     case done: TagWriteDone =>
@@ -196,50 +183,42 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
     case ResetPersistenceId(_, progress) =>
       log.debug("Resetting pid {}. TagProgress {}", progress.persistenceId, progress)
       answerDropped(buffer, progress.persistenceId)
-      become(
-        idle(
-          buffer.remove(progress.persistenceId),
-          tagPidSequenceNrs.updated(progress.persistenceId, progress.tagPidSequenceNr)
-        )
-      )
+      become(idle(buffer.remove(progress.persistenceId), numbers.reset(progress)))
       sender() ! ResetPersistenceIdComplete
 
     case _: ReceiveTimeout =>
-      if (buffer.isEmpty && tagPidSequenceNrs.isEmpty) parent ! PassivateTagWriter(tag)
+      if (buffer.isEmpty && numbers.isEmpty) parent ! PassivateTagWriter(tag)
 
     case StopTagWriter =>
-      if (buffer.isEmpty && tagPidSequenceNrs.isEmpty) context.stop(self)
+      if (buffer.isEmpty && numbers.isEmpty) context.stop(self)
       else parent ! CancelPassivateTagWriter(tag)
   }
 
   /** @param awaitingFlush who to tell when the whole buffer has been written */
   private def writeInProgress(
     buffer: Buffer,
-    tagPidSequenceNrs: Map[PersistenceId, TagPidSequenceNr],
+    numbers: TagNumbers,
     awaitingFlush: List[ActorRef]
   ): Receive = {
     case DropState(pid) =>
       log.debug("Dropping state for pid: [{}]", pid)
       answerDropped(buffer, pid)
-      become(writeInProgress(buffer.removeDuringWrite(pid), tagPidSequenceNrs - pid, awaitingFlush))
+      become(writeInProgress(buffer.removeDuringWrite(pid), numbers.remove(pid), awaitingFlush))
 
     case InternalFlush =>
     // Ignore, we will check when the write is done
 
     case Flush =>
       log.debug("External flush while write in progress. Will flush after write complete")
-      become(writeInProgress(buffer, tagPidSequenceNrs, sender() :: awaitingFlush))
+      become(writeInProgress(buffer, numbers, sender() :: awaitingFlush))
 
     case TagWrite(events, awaitProgress) =>
-      // checked before any tag pid sequence nrs are assigned so that a rejected write consumes none
-      if (bufferFull(buffer)) rejectWrite(buffer, sender())
-      else {
-        val (newSequenceNrs, numbered) = assignTagPidSequenceNrs(events, tagPidSequenceNrs)
+      accept(events, buffer, numbers).foreach { case (newNumbers, numbered) =>
         warnIfBufferLarge(buffer)
         // buffer until current query is finished
         // Don't sort until the write has finished
         val newBuffer = buffer.addPending(AwaitingWrite(numbered, Some(sender()), awaitProgress))
-        become(writeInProgress(newBuffer, newSequenceNrs, awaitingFlush))
+        become(writeInProgress(newBuffer, newNumbers, awaitingFlush))
       }
 
     case TagWriteDone(summary) =>
@@ -254,10 +233,10 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
       val nextBuffer = buffer.writeComplete()
       if (awaitingFlush.nonEmpty && nextBuffer.nonEmpty) {
         log.debug("External flush request, flushing pending events")
-        write(nextBuffer, tagPidSequenceNrs, awaitingFlush)
+        write(nextBuffer, numbers, awaitingFlush)
       } else {
         awaitingFlush.foreach(_ ! FlushComplete)
-        flushIfRequired(nextBuffer, tagPidSequenceNrs)
+        flushIfRequired(nextBuffer, numbers)
       }
       pubsub.foreach(_ ! DistributedPubSubMediator.Publish(TagWriters.pubsubTopic(tag), tag))
 
@@ -270,17 +249,13 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
       timers.startSingleTimer(FlushKey, InternalFlush, settings.flushInterval.max(minRetryDelay))
       parent ! TagWriters.TagWriteFailed(reason)
       awaitingFlush.foreach(_ ! Status.Failure(reason))
-      become(idle(buffer.writeFailed(), tagPidSequenceNrs))
+      become(idle(buffer.writeFailed(), numbers))
 
     case ResetPersistenceId(_, progress) =>
       log.debug("Resetting persistence id {}. TagProgress {}", progress.persistenceId, progress)
       answerDropped(buffer, progress.persistenceId)
       become(
-        writeInProgress(
-          buffer.removeDuringWrite(progress.persistenceId),
-          tagPidSequenceNrs.updated(progress.persistenceId, progress.tagPidSequenceNr),
-          awaitingFlush
-        )
+        writeInProgress(buffer.removeDuringWrite(progress.persistenceId), numbers.reset(progress), awaitingFlush)
       )
       sender() ! ResetPersistenceIdComplete
 
@@ -292,9 +267,27 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
       parent ! CancelPassivateTagWriter(tag)
   }
 
+  /**
+   * Gives numbers to the events. When they can't be written, this answers the sender and returns `None`. The events don't
+   * get numbers then, because numbers must not have gaps.
+   */
+  private def accept(
+    events: Seq[Serialized],
+    buffer: Buffer,
+    numbers: TagNumbers
+  ): Option[(TagNumbers, Seq[(Serialized, TagPidSequenceNr)])] =
+    if (bufferFull(buffer)) {
+      rejectWrite(buffer, sender())
+      None
+    } else {
+      val accepted = numbers.assign(events)
+      if (accepted.isEmpty) rejectUsedSequenceNrs(events, sender())
+      accepted
+    }
+
   private def write(
     buffer: Buffer,
-    tagPidSequenceNrs: Map[PersistenceId, TagPidSequenceNr],
+    numbers: TagNumbers,
     awaitingFlush: List[ActorRef] = Nil
   ): Unit = {
     val summary = summarize(buffer.nextBatch)
@@ -304,16 +297,16 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
       .map(_ => TagWriteDone(summary))
       .recover { case NonFatal(e) => TagWriteFailed(e) }
       .pipeTo(self)
-    become(writeInProgress(buffer, tagPidSequenceNrs, awaitingFlush))
+    become(writeInProgress(buffer, numbers, awaitingFlush))
   }
 
-  private def flushIfRequired(buffer: Buffer, tagPidSequenceNrs: Map[PersistenceId, TagPidSequenceNr]): Unit =
+  private def flushIfRequired(buffer: Buffer, numbers: TagNumbers): Unit =
     if (buffer.nonEmpty && (buffer.shouldWrite() || settings.flushInterval == Duration.Zero)) {
-      write(buffer, tagPidSequenceNrs)
+      write(buffer, numbers)
     } else {
       if (buffer.nonEmpty && !timers.isTimerActive(FlushKey))
         timers.startSingleTimer(FlushKey, InternalFlush, settings.flushInterval)
-      become(idle(buffer, tagPidSequenceNrs))
+      become(idle(buffer, numbers))
     }
 
   // These writes do not block future writes. We don't read the tag progress again from ScyllaDB
@@ -368,6 +361,18 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
       )
     }
     replyTo ! Status.Failure(new TagWriterBufferFullException(tag, buffer.size, settings.maxBufferSize))
+  }
+
+  /**
+   * Two persistent actors with the same persistence id are running. That is a mistake of the application. The write fails,
+   * so one of the two stops. The journal must go on for all others.
+   */
+  private def rejectUsedSequenceNrs(events: Seq[Serialized], replyTo: ActorRef): Unit = {
+    val message =
+      s"Events of [${events.head.persistenceId}] with tag [$tag] have sequence numbers that were used before " +
+        s"[${events.map(_.sequenceNr).mkString(", ")}]. Are there two persistent actors with the same persistence id?"
+    log.error(message)
+    replyTo ! Status.Failure(new IllegalStateException(message))
   }
 
   private def warnIfBufferLarge(buffer: Buffer): Unit =

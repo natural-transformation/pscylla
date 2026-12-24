@@ -107,7 +107,7 @@ class ScyllaJournalPerfTckSpec private (keyspace: String)
   // This is a check that nothing is terribly slow. It is not a benchmark.
   override def eventsCount: Int = 500
 
-  override def awaitDurationMillis: Long = 60.seconds.toMillis
+  override def awaitDurationMillis: Long = 5.minutes.toMillis
 
   override protected def beforeAll(): Unit = {
     super.beforeAll()

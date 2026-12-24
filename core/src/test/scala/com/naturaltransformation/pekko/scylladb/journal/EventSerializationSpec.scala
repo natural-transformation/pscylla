@@ -82,7 +82,10 @@ class EventSerializationSpec
 
   /** The row in the tag_views table. */
   private def tagViewsRow(event: Serialized): Row =
-    rowOf(new TagTables(_, statements, "write", "read").writeEvents("tag", List(event -> 1L)))
+    rowOf { session =>
+      new TagTables(system, session, statements, settings.eventsByTagSettings, "write", "read")
+        .writeEvents("tag", List(event -> 1L))
+    }
 
   private def repr(payload: Any, sequenceNr: Long = 1): PersistentRepr =
     PersistentRepr(payload, sequenceNr, "p-1", manifest = "adapter", writerUuid = "writer")
