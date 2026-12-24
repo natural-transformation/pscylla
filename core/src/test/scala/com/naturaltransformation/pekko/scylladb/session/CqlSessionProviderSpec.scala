@@ -18,7 +18,8 @@ package com.naturaltransformation.pekko.scylladb.session
 
 import java.util.concurrent.{CompletableFuture, CompletionStage, Executor}
 
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.duration._
+import scala.concurrent.{Await, ExecutionContext, Future}
 
 import com.datastax.oss.driver.api.core.CqlSession
 import com.datastax.oss.driver.api.core.config.DefaultDriverOption
@@ -108,9 +109,8 @@ class CqlSessionProviderSpec
   "The session provider" must {
 
     "be the one that uses the configuration of the driver by default" in {
-      CqlSessionProvider(system.asInstanceOf[ExtendedActorSystem], TestSettings.config()) shouldBe a[
-        DefaultSessionProvider
-      ]
+      val created = CqlSessionProvider(system.asInstanceOf[ExtendedActorSystem], TestSettings.config())
+      created shouldBe a[DefaultSessionProvider]
     }
 
     "get the actor system and the section of the plugin" in {
@@ -159,10 +159,7 @@ class CqlSessionProviderSpec
     }
 
     "be able to use Java types" in {
-      import scala.concurrent.Await
-      import scala.concurrent.duration._
-      import system.dispatcher
-      val connecting = provider(classOf[JavaProvider].getName).connect()
+      val connecting = provider(classOf[JavaProvider].getName).connect()(system.dispatcher)
       Await.result(connecting, 30.seconds) should be theSameInstanceAs driver.session
     }
   }
