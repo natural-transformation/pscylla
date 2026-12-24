@@ -16,11 +16,12 @@
 
 package com.naturaltransformation.pekko.scylladb.schema
 
+import com.naturaltransformation.pekko.scylladb.PropertyChecks
+
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
-class CqlSpec extends AnyWordSpec with Matchers with ScalaCheckPropertyChecks {
+class CqlSpec extends AnyWordSpec with Matchers with PropertyChecks {
 
   "The name of a keyspace or table" must {
 

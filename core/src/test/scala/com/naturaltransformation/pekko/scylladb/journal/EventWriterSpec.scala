@@ -26,7 +26,7 @@ import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, BatchType}
 
 import com.naturaltransformation.pekko.scylladb.journal.Partitions.partitionNr
 import com.naturaltransformation.pekko.scylladb.session.{FakeCqlSession, FakeRequest, ScyllaSession}
-import com.naturaltransformation.pekko.scylladb.{FakeDb, TestSettings}
+import com.naturaltransformation.pekko.scylladb.{FakeDb, PropertyChecks, TestSettings}
 
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.testkit.TestKit
@@ -35,13 +35,12 @@ import org.scalacheck.{Gen, Shrink}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpecLike
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 class EventWriterSpec
     extends TestKit(ActorSystem("EventWriterSpec"))
     with AnyWordSpecLike
     with Matchers
-    with ScalaCheckPropertyChecks
+    with PropertyChecks
     with BeforeAndAfterAll {
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =

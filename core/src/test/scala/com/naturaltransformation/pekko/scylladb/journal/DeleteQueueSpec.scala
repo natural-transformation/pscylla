@@ -18,12 +18,13 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import scala.concurrent.{ExecutionContext, Future, Promise}
 
+import com.naturaltransformation.pekko.scylladb.PropertyChecks
+
 import org.scalacheck.Gen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
-class DeleteQueueSpec extends AnyWordSpec with Matchers with ScalaCheckPropertyChecks {
+class DeleteQueueSpec extends AnyWordSpec with Matchers with PropertyChecks {
 
   // Everything runs on the thread of the test, so there is no need to wait for anything.
   private implicit val ec: ExecutionContext = ExecutionContext.parasitic

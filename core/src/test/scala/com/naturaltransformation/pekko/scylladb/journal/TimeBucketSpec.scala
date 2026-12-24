@@ -17,15 +17,14 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
-import com.naturaltransformation.pekko.scylladb.{BucketSize, Day, Hour, Minute, Second}
+import com.naturaltransformation.pekko.scylladb.{BucketSize, Day, Hour, Minute, PropertyChecks, Second}
 
 import org.scalacheck.Gen
 import org.scalatest.Assertion
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
-class TimeBucketSpec extends AnyWordSpec with Matchers with ScalaCheckPropertyChecks {
+class TimeBucketSpec extends AnyWordSpec with Matchers with PropertyChecks {
 
   "TimeBucket sizes" must {
     "support day" in {

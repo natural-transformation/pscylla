@@ -20,7 +20,7 @@ import scala.concurrent.{ExecutionContext, Future}
 
 import com.typesafe.config.ConfigFactory
 
-import com.naturaltransformation.pekko.scylladb.TestSettings
+import com.naturaltransformation.pekko.scylladb.{PropertyChecks, TestSettings}
 import com.naturaltransformation.pekko.scylladb.session.{FakeStatement, ScyllaSession}
 
 import org.apache.pekko.actor.ActorSystem
@@ -30,7 +30,6 @@ import org.scalacheck.{Gen, Shrink}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpecLike
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 /** Deletes events, and finds the highest sequence number afterwards. */
 class EventDeletionSpec
@@ -44,7 +43,7 @@ class EventDeletionSpec
     )
     with AnyWordSpecLike
     with Matchers
-    with ScalaCheckPropertyChecks
+    with PropertyChecks
     with BeforeAndAfterAll {
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =

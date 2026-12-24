@@ -18,6 +18,7 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import scala.concurrent.{ExecutionContext, Future}
 
+import com.naturaltransformation.pekko.scylladb.PropertyChecks
 import com.naturaltransformation.pekko.scylladb.journal.FakeJournalTables.partitionsOf
 import com.naturaltransformation.pekko.scylladb.journal.Partitions.partitionNr
 
@@ -25,9 +26,8 @@ import org.scalacheck.{Gen, Shrink}
 import org.scalatest.Assertion
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
-class PartitionsSpec extends AnyWordSpec with Matchers with ScalaCheckPropertyChecks {
+class PartitionsSpec extends AnyWordSpec with Matchers with PropertyChecks {
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =
     PropertyCheckConfiguration(minSuccessful = 3000)
@@ -69,8 +69,6 @@ class PartitionsSpec extends AnyWordSpec with Matchers with ScalaCheckPropertyCh
 
   /**
    * Runs a test with many searches.
-   *
-   * It only generates plain values. ScalaTest ends the whole test run when it can't serialize those of a failed test.
    *
    * @param maxWrite the size of the largest write for a partition size
    */

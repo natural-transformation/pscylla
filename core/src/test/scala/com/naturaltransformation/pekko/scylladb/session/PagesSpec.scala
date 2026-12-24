@@ -24,7 +24,7 @@ import scala.concurrent.{Await, Future}
 
 import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, ColumnDefinitions, ExecutionInfo, Row}
 
-import com.naturaltransformation.pekko.scylladb.FakeDb
+import com.naturaltransformation.pekko.scylladb.{FakeDb, PropertyChecks}
 
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.stream.scaladsl.Sink
@@ -35,13 +35,12 @@ import org.scalacheck.Gen
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpecLike
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 class PagesSpec
     extends TestKit(ActorSystem("PagesSpec"))
     with AnyWordSpecLike
     with Matchers
-    with ScalaCheckPropertyChecks
+    with PropertyChecks
     with BeforeAndAfterAll {
 
   import system.dispatcher

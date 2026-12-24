@@ -21,14 +21,14 @@ import java.util.UUID
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
+import com.naturaltransformation.pekko.scylladb.PropertyChecks
 import com.naturaltransformation.pekko.scylladb.util.TimeUuids.ordering
 
 import org.scalacheck.Gen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
-class TimeUuidsSpec extends AnyWordSpec with Matchers with ScalaCheckPropertyChecks {
+class TimeUuidsSpec extends AnyWordSpec with Matchers with PropertyChecks {
 
   implicit override val generatorDrivenConfig: PropertyCheckConfiguration =
     PropertyCheckConfiguration(minSuccessful = 2000)

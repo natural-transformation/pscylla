@@ -28,7 +28,7 @@ import com.typesafe.config.ConfigFactory
 import com.naturaltransformation.pekko.scylladb.serialization.TestSerializers
 import com.naturaltransformation.pekko.scylladb.serialization.TestSerializers._
 import com.naturaltransformation.pekko.scylladb.session.{FakeCqlSession, ScyllaSession}
-import com.naturaltransformation.pekko.scylladb.{FakeDb, Hour, PluginSettings, TestSettings}
+import com.naturaltransformation.pekko.scylladb.{FakeDb, Hour, PluginSettings, PropertyChecks, TestSettings}
 
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.persistence.journal.Tagged
@@ -40,7 +40,6 @@ import org.scalacheck.Gen
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpecLike
-import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 /**
  * Writes events with the statements of the journal, and reads the resulting rows. So this also notices when a column is
@@ -52,7 +51,7 @@ class EventSerializationSpec
     )
     with AnyWordSpecLike
     with Matchers
-    with ScalaCheckPropertyChecks
+    with PropertyChecks
     with BeforeAndAfterAll {
 
   private implicit val ec: ExecutionContext = system.dispatcher
