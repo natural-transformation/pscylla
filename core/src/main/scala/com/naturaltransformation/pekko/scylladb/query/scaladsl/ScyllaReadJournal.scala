@@ -20,7 +20,7 @@ import scala.concurrent.{ExecutionContext, Future}
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
-import com.naturaltransformation.pekko.scylladb.PluginContext
+import com.naturaltransformation.pekko.scylladb.{FutureDone, PluginContext}
 import com.naturaltransformation.pekko.scylladb.journal.EventSerialization
 import com.naturaltransformation.pekko.scylladb.query._
 import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
@@ -95,9 +95,9 @@ final class ScyllaReadJournal private[query] (system: ExtendedActorSystem, confi
    * using the read journal.
    */
   def initialize(): Future[Done] = {
-    eventsOfPersistenceId.initialize()
-    val tagsReady = if (eventsByTagSettings.eventsByTagEnabled) tagViews.initialize() else session.underlying()
-    tagsReady.map(_ => Done)
+    val eventsReady = eventsOfPersistenceId.initialize()
+    val tagsReady   = if (eventsByTagSettings.eventsByTagEnabled) tagViews.initialize() else FutureDone
+    eventsReady.zip(tagsReady).map(_ => Done)
   }
 
   /**

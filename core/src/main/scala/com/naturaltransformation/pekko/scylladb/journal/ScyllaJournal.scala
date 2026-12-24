@@ -87,8 +87,14 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
   // when the persistent actor is restarted.
   private var writesInProgress = Map.empty[String, Future[Done]]
 
-  private val deletes =
-    new DeleteQueue(deletion.deleteTo, persistenceId => self ! DeleteFinished(persistenceId))
+  private val deletes = new DeleteQueue(delete, persistenceId => self ! DeleteFinished(persistenceId))
+
+  private def delete(persistenceId: String, toSequenceNr: Long, limit: () => Long): Future[Unit] = {
+    // A delete of all events includes those that are still being written. The others have been acknowledged before.
+    val written =
+      if (toSequenceNr == Long.MaxValue) writesInProgress.getOrElse(persistenceId, FutureDone) else FutureDone
+    written.flatMap(_ => deletion.deleteTo(persistenceId, toSequenceNr, limit))
+  }
 
   // For TagWriters/TagWriter children
   override def supervisorStrategy: SupervisorStrategy = OneForOneStrategy() { case e: Exception =>
@@ -127,6 +133,7 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
    * All messages have the same persistenceId.
    */
   override def asyncWriteMessages(messages: Seq[AtomicWrite]): Future[Seq[Try[Unit]]] = {
+    deletes.beforeWrite(messages.head.persistenceId, messages.head.lowestSequenceNr)
     // The time of an event decides about its position in queries. So assign it here, where the order is known.
     val withTimes = messages.map(_.payload.map(event => event -> Uuids.timeBased()))
     val result    = for {
@@ -160,8 +167,12 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
   override def asyncReadHighestSequenceNr(persistenceId: String, fromSequenceNr: Long): Future[Long] = {
     // read it here, because the callbacks run outside of the actor
     val persistentActor = sender()
+    // The previous incarnation may have deleted events that this one replays. Pekko asks for them in several batches, and
+    // the first one must not have events that the next ones don't find any more.
+    val deleted = deletes.finishedAfter(persistenceId, fromSequenceNr)
     for {
       _       <- writesInProgress.getOrElse(persistenceId, FutureDone)
+      _       <- deleted
       highest <- sequenceNrs.highest(persistenceId, fromSequenceNr)
       _       <- tagRecovery.fold(FutureDone)(_.recover(persistenceId, persistentActor, highest))
     } yield {
@@ -175,7 +186,7 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
   ): Future[Unit] = {
     log.debug("[{}] asyncReplayMessages from [{}] to [{}]", persistenceId, fromSequenceNr, toSequenceNr)
     events
-      .current(persistenceId, fromSequenceNr, toSequenceNr, max)(serialization.persistentRepr)
+      .replay(persistenceId, fromSequenceNr, toSequenceNr, max)(serialization.persistentRepr)
       .runForeach(replayCallback)
       .flatMap(_ => FutureUnit)
   }

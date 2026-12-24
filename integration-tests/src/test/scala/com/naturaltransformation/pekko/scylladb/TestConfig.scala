@@ -20,6 +20,8 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
+import scala.util.Try
+
 import com.typesafe.config.{Config, ConfigFactory}
 
 /** Configuration of the integration tests. */
@@ -91,6 +93,10 @@ object TestConfig {
       }
     """)
 
+  /** Tries it three times. A busy server may not answer in time, and that must not fail a suite. */
   def dropKeyspace(keyspace: String): Unit =
-    List(keyspace, s"${keyspace}_s").foreach(name => ScyllaDb.session.execute(s"DROP KEYSPACE IF EXISTS $name"))
+    List(keyspace, s"${keyspace}_s").foreach { name =>
+      def drop(): Try[Any] = Try(ScyllaDb.session.execute(s"DROP KEYSPACE IF EXISTS $name"))
+      drop().orElse(drop()).orElse(drop()).failed.foreach(e => println(s"Could not drop the keyspace $name: $e"))
+    }
 }

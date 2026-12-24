@@ -28,6 +28,11 @@ class ScyllaSnapshotStoreTckSpec private (keyspace: String) extends SnapshotStor
 
   override protected def supportsMetadata: CapabilityFlag = true
 
+  override protected def beforeAll(): Unit = {
+    super.beforeAll()
+    JournalTck.createTables(system)
+  }
+
   override protected def afterAll(): Unit = {
     super.afterAll()
     TestConfig.dropKeyspace(keyspace)

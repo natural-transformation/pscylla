@@ -16,14 +16,18 @@
 
 package com.naturaltransformation.pekko.scylladb.tck
 
+import scala.concurrent.Await
 import scala.concurrent.duration._
 
 import com.typesafe.config.{Config, ConfigFactory}
 
 import com.naturaltransformation.pekko.scylladb.TestConfig
+import com.naturaltransformation.pekko.scylladb.query.scaladsl.ScyllaReadJournal
 
+import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.persistence.CapabilityFlag
 import org.apache.pekko.persistence.journal.{JournalPerfSpec, JournalSpec}
+import org.apache.pekko.persistence.query.PersistenceQuery
 
 /** Runs the compatibility tests of Pekko Persistence. */
 abstract class JournalTck(keyspace: String, overrides: String)
@@ -36,6 +40,11 @@ abstract class JournalTck(keyspace: String, overrides: String)
 
   override protected def supportsMetadata: CapabilityFlag = true
 
+  override protected def beforeAll(): Unit = {
+    super.beforeAll()
+    JournalTck.createTables(system)
+  }
+
   override protected def afterAll(): Unit = {
     super.afterAll()
     TestConfig.dropKeyspace(keyspace)
@@ -43,6 +52,14 @@ abstract class JournalTck(keyspace: String, overrides: String)
 }
 
 object JournalTck {
+
+  /** The first test waits not longer than for any other write. On a busy server creating the tables takes much longer. */
+  def createTables(system: ActorSystem): Unit =
+    Await.result(
+      PersistenceQuery(system).readJournalFor[ScyllaReadJournal](ScyllaReadJournal.Identifier).initialize(),
+      5.minutes
+    )
+
   def config(keyspace: String, overrides: String): Config =
     ConfigFactory
       .parseString(overrides)
@@ -91,6 +108,11 @@ class ScyllaJournalPerfTckSpec private (keyspace: String)
   override def eventsCount: Int = 500
 
   override def awaitDurationMillis: Long = 60.seconds.toMillis
+
+  override protected def beforeAll(): Unit = {
+    super.beforeAll()
+    JournalTck.createTables(system)
+  }
 
   override protected def afterAll(): Unit = {
     super.afterAll()

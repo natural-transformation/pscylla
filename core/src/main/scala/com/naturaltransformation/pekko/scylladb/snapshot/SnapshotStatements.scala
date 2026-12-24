@@ -18,7 +18,6 @@ private[scylladb] final class SnapshotStatements(settings: SnapshotSettings) {
 
   private val table = new SnapshotSchema(settings).snapshots
 
-  // Leave the meta columns unset when a snapshot has none. That writes nothing, not even a tombstone.
   def insertSnapshot: String =
     s"""INSERT INTO $table (
        |  persistence_id, sequence_nr, timestamp, ser_id, ser_manifest, snapshot_data,
@@ -30,9 +29,9 @@ private[scylladb] final class SnapshotStatements(settings: SnapshotSettings) {
     s"""SELECT persistence_id, sequence_nr, ser_id, ser_manifest, snapshot_data, meta_ser_id, meta_ser_manifest, meta
        |FROM $table WHERE persistence_id = ? AND sequence_nr = ?""".stripMargin
 
-  /** The rows are ordered by sequence number, the highest first. */
+  /** The rows are ordered by sequence number, the highest first. `written` is needed to delete them. */
   def selectMetadata: String =
-    s"""SELECT persistence_id, sequence_nr, timestamp FROM $table
+    s"""SELECT persistence_id, sequence_nr, timestamp, WRITETIME(timestamp) AS written FROM $table
        |WHERE persistence_id = ? AND sequence_nr <= ? AND sequence_nr >= ?""".stripMargin
 
   def selectMetadataWithLimit: String = s"$selectMetadata LIMIT ?"
@@ -43,7 +42,7 @@ private[scylladb] final class SnapshotStatements(settings: SnapshotSettings) {
 
   def selectLatestMetadata: String = s"$selectAllMetadata LIMIT ?"
 
-  def deleteSnapshot: String = s"DELETE FROM $table WHERE persistence_id = ? AND sequence_nr = ?"
+  def deleteSnapshot: String = s"DELETE FROM $table USING TIMESTAMP ? WHERE persistence_id = ? AND sequence_nr = ?"
 
   def deleteSnapshotsBetween: String =
     s"DELETE FROM $table WHERE persistence_id = ? AND sequence_nr >= ? AND sequence_nr <= ?"

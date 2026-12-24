@@ -53,7 +53,8 @@ private[scylladb] object EventsByPersistenceIdStage {
   private final case class ReadingPage(resultSet: AsyncResultSet, purpose: Purpose, rowsSeen: Boolean)
       extends QueryState
 
-  private final case class MissingSeqNr(deadline: Deadline, sawSeqNr: Long)
+  /** @param reason how we know that the event must be there */
+  private final case class MissingSeqNr(deadline: Deadline, reason: String)
 
   private case object Poll
   private case object RetryMissingEvent
@@ -71,6 +72,8 @@ private[scylladb] object EventsByPersistenceIdStage {
  * are spread over them.
  *
  * @param refreshInterval how often to look for new events. The stage completes at the end of the events if it is None.
+ * @param needsAll whether all events up to `toSeqNr` are known to exist, and none of them may be left out. A recovery
+ *                 needs that, but not the queries.
  */
 private[scylladb] final class EventsByPersistenceIdStage(
   persistenceId: String,
@@ -80,7 +83,8 @@ private[scylladb] final class EventsByPersistenceIdStage(
   refreshInterval: Option[FiniteDuration],
   reader: EventsReader,
   partitionSize: Long,
-  settings: QuerySettings
+  settings: QuerySettings,
+  needsAll: Boolean = false
 ) extends GraphStage[SourceShape[Row]] {
 
   import EventsByPersistenceIdStage._
@@ -106,15 +110,17 @@ private[scylladb] final class EventsByPersistenceIdStage(
       override def preStart(): Unit =
         onResult(reader.deletedTo(persistenceId)) { deletedTo =>
           // lowest possible seqNr is 1
-          expectedSeqNr = math.max(deletedTo + 1, math.max(fromSeqNr, 1))
-          partition = partitionNr(expectedSeqNr, partitionSize)
-          if (reachedEnd) completeStage()
-          else {
-            query(SamePartition)
-            // Start polling here, so that a poll can't come before the first query.
+          startFrom(math.max(deletedTo + 1, math.max(fromSeqNr, 1)))
+          // Start polling here, so that a poll can't come before the first query.
+          if (!reachedEnd)
             refreshInterval.foreach(interval => scheduleWithFixedDelay(Poll, Polling.initialDelay(interval), interval))
-          }
         }
+
+      private def startFrom(sequenceNr: Long): Unit = {
+        expectedSeqNr = sequenceNr
+        partition = partitionNr(expectedSeqNr, partitionSize)
+        if (reachedEnd) completeStage() else query(SamePartition)
+      }
 
       override def onPull(): Unit = continue()
 
@@ -154,7 +160,8 @@ private[scylladb] final class EventsByPersistenceIdStage(
           val sequenceNr = row.getLong("sequence_nr")
           // An event with the same sequence number as the last one still belongs to it, see emit.
           if (sequenceNr >= expectedSeqNr && reachedEnd) completeStage()
-          else if (sequenceNr > expectedSeqNr && settings.gapFreeSequenceNumbers) startMissingEventSearch(sequenceNr)
+          else if (sequenceNr > expectedSeqNr && settings.gapFreeSequenceNumbers)
+            startMissingEventSearch(s"saw unexpected seqNr [$sequenceNr]")
           else {
             emit(row, sequenceNr)
             // Not for more events, but to be ahead of the next pull when this page or query is finished.
@@ -209,8 +216,10 @@ private[scylladb] final class EventsByPersistenceIdStage(
         partitionNr(expectedSeqNr, partitionSize) == partition + 1 && (expectedSeqNr - 1) % partitionSize == 0
 
       private def noMoreEvents(): Unit =
-        if (refreshInterval.isEmpty) completeStage()
-        else state = Idle
+        if (refreshInterval.isDefined) state = Idle
+        else if (needsAll && settings.gapFreeSequenceNumbers)
+          startMissingEventSearch(s"the events up to seqNr [$toSeqNr] must exist")
+        else completeStage()
 
       /** Whole partitions can be missing, for example when old events have been removed by hand. */
       private def searchPartitionAfterGap(candidate: Long, remaining: Int): Unit =
@@ -231,23 +240,37 @@ private[scylladb] final class EventsByPersistenceIdStage(
           }
         }
 
-      private def startMissingEventSearch(sawSeqNr: Long): Unit = {
-        log.debug("[{}] Missing seqNr [{}], found [{}]", persistenceId, expectedSeqNr, sawSeqNr)
-        missing = Some(MissingSeqNr(Deadline.now + settings.eventsByPersistenceIdEventTimeout, sawSeqNr))
+      private def startMissingEventSearch(reason: String): Unit = {
+        log.debug("[{}] Missing seqNr [{}], {}", persistenceId, expectedSeqNr, reason)
+        missing = Some(MissingSeqNr(Deadline.now + settings.eventsByPersistenceIdEventTimeout, reason))
         // Forget about any other rows in this result set until we find the missing sequence nr
         searchMissingEvent()
       }
 
       private def searchMissingEvent(): Unit = missing match {
-        case Some(MissingSeqNr(deadline, sawSeqNr)) if deadline.isOverdue() =>
+        case Some(MissingSeqNr(deadline, reason)) if deadline.isOverdue() =>
           failStage(
             new IllegalStateException(
               s"Sequence number [$expectedSeqNr] still missing after " +
                 s"[${settings.eventsByPersistenceIdEventTimeout.toCoarsest}], " +
-                s"saw unexpected seqNr [$sawSeqNr] for persistenceId [$persistenceId]."
+                s"$reason for persistenceId [$persistenceId]."
             )
           )
-        case _ => query(MissingEvent(partitionNr(expectedSeqNr, partitionSize)))
+        case _ =>
+          val inItsPartition = MissingEvent(partitionNr(expectedSeqNr, partitionSize))
+          // A recovery has already replayed the events before it. Without this one the state would be wrong.
+          if (needsAll) query(inItsPartition)
+          else {
+            state = InProgress(inItsPartition, rowsSeen = false, System.nanoTime())
+            // It may have been deleted after this query had started.
+            onResult(reader.deletedTo(persistenceId)) { deletedTo =>
+              if (deletedTo < expectedSeqNr) query(inItsPartition)
+              else {
+                missing = None
+                startFrom(deletedTo + 1)
+              }
+            }
+          }
       }
 
       private def reachedEnd: Boolean = expectedSeqNr > toSeqNr || count >= max

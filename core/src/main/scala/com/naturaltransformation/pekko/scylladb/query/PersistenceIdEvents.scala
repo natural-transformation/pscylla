@@ -47,21 +47,28 @@ private[scylladb] final class PersistenceIdEvents(
   )
 
   /** Prepares the statements, to be ready for the first query. */
-  def initialize(): Unit = reader.initialize()
+  def initialize(): Future[Any] = reader.initialize()
 
   /** The events that are stored now. */
-  def current[T](persistenceId: String, from: Long, to: Long, max: Long = Long.MaxValue)(
-    extract: Row => Future[T]
-  ): Source[T, NotUsed] =
-    query(persistenceId, from, to, max, refreshInterval = None)(extract)
+  def current[T](persistenceId: String, from: Long, to: Long)(extract: Row => Future[T]): Source[T, NotUsed] =
+    query(persistenceId, from, to, Long.MaxValue, refreshInterval = None, needsAll = false)(extract)
+
+  /** The events of a recovery. All events up to `to` must exist. It fails when one of them can't be found. */
+  def replay[T](persistenceId: String, from: Long, to: Long, max: Long)(extract: Row => Future[T]): Source[T, NotUsed] =
+    query(persistenceId, from, to, max, refreshInterval = None, needsAll = true)(extract)
 
   /** The events that are stored now, and new events when they are written. */
   def live[T](persistenceId: String, from: Long, to: Long)(extract: Row => Future[T]): Source[T, NotUsed] =
-    query(persistenceId, from, to, Long.MaxValue, Some(querySettings.refreshInterval))(extract)
+    query(persistenceId, from, to, Long.MaxValue, Some(querySettings.refreshInterval), needsAll = false)(extract)
 
-  private def query[T](persistenceId: String, from: Long, to: Long, max: Long, refreshInterval: Option[FiniteDuration])(
-    extract: Row => Future[T]
-  ): Source[T, NotUsed] =
+  private def query[T](
+    persistenceId: String,
+    from: Long,
+    to: Long,
+    max: Long,
+    refreshInterval: Option[FiniteDuration],
+    needsAll: Boolean
+  )(extract: Row => Future[T]): Source[T, NotUsed] =
     Source
       .fromGraph(
         new EventsByPersistenceIdStage(
@@ -72,7 +79,8 @@ private[scylladb] final class PersistenceIdEvents(
           refreshInterval,
           reader,
           journalSettings.targetPartitionSize,
-          querySettings
+          querySettings,
+          needsAll
         )
       )
       .mapAsync(querySettings.deserializationParallelism)(extract)

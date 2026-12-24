@@ -38,3 +38,14 @@ private[scylladb] object MissingTable {
     case _                        => false
   }
 }
+
+/** INTERNAL API: recognizes the failure of a statement because its keyspace doesn't exist. */
+private[scylladb] object MissingKeyspace {
+
+  @tailrec
+  def unapply(failure: Throwable): Boolean = failure match {
+    case e: CompletionException if e.getCause != null => unapply(e.getCause)
+    case e: InvalidQueryException                     => e.getMessage.matches("Keyspace .* does not exist")
+    case _                                            => false
+  }
+}

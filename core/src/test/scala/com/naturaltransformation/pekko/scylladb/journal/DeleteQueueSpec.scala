@@ -33,6 +33,7 @@ class DeleteQueueSpec extends AnyWordSpec with Matchers with PropertyChecks {
   private class Deletes {
     private var running               = Map.empty[(String, Long), Promise[Unit]]
     var started: List[(String, Long)] = Nil
+    private var limits                = Map.empty[String, () => Long]
 
     /** Whether two deletes of the same persistence id have been running at the same time. */
     var overlapped: Boolean = false
@@ -42,9 +43,10 @@ class DeleteQueueSpec extends AnyWordSpec with Matchers with PropertyChecks {
 
     private def finished(persistenceId: String): Unit = queue.finished(persistenceId)
 
-    private def run(persistenceId: String, toSequenceNr: Long): Future[Unit] = {
+    private def run(persistenceId: String, toSequenceNr: Long, limit: () => Long): Future[Unit] = {
       overlapped ||= isRunning(persistenceId)
       started :+= persistenceId -> toSequenceNr
+      limits = limits.updated(persistenceId, limit)
       val promise = Promise[Unit]()
       running = running.updated(persistenceId -> toSequenceNr, promise)
       promise.future
@@ -53,6 +55,14 @@ class DeleteQueueSpec extends AnyWordSpec with Matchers with PropertyChecks {
     def isRunning(persistenceId: String): Boolean = running.keys.exists(_._1 == persistenceId)
 
     def enqueue(persistenceId: String, toSequenceNr: Long): Future[Unit] = queue.enqueue(persistenceId, toSequenceNr)
+
+    /** The last sequence number that the running delete may include now. */
+    def limitOf(persistenceId: String): Long = limits(persistenceId)()
+
+    def beforeWrite(persistenceId: String, sequenceNr: Long): Unit = queue.beforeWrite(persistenceId, sequenceNr)
+
+    def finishedAfter(persistenceId: String, sequenceNr: Long): Boolean =
+      queue.finishedAfter(persistenceId, sequenceNr).isCompleted
 
     def succeed(persistenceId: String, toSequenceNr: Long): Unit = take(persistenceId, toSequenceNr).success(())
 
@@ -133,7 +143,7 @@ class DeleteQueueSpec extends AnyWordSpec with Matchers with PropertyChecks {
     "continue after a delete that throws" in {
       var ended = List.empty[String]
       val queue = new DeleteQueue(
-        (_, toSequenceNr) => if (toSequenceNr == 1) throw failure else Future.unit,
+        (_, toSequenceNr, _) => if (toSequenceNr == 1) throw failure else Future.unit,
         persistenceId => ended :+= persistenceId
       )
       queue.enqueue("a", 1).failed.value.get.get shouldBe failure
@@ -142,6 +152,53 @@ class DeleteQueueSpec extends AnyWordSpec with Matchers with PropertyChecks {
       ended shouldBe List("a")
       queue.finished("a")
       second.value.get.isSuccess shouldBe true
+    }
+  }
+
+  "Deleting all events" must {
+
+    "not include events that are written after the request" in {
+      val deletes = new Deletes
+      deletes.beforeWrite("a", 1) // nothing is running
+      deletes.enqueue("a", Long.MaxValue)
+      deletes.limitOf("a") shouldBe Long.MaxValue
+      deletes.beforeWrite("a", 6)
+      deletes.beforeWrite("a", 7)
+      deletes.beforeWrite("b", 2)
+      deletes.limitOf("a") shouldBe 5
+    }
+
+    "not include events that are written while it waits" in {
+      val deletes = new Deletes
+      deletes.enqueue("a", 3)
+      deletes.enqueue("a", Long.MaxValue)
+      deletes.beforeWrite("a", 6)
+      deletes.succeed("a", 3)
+      deletes.started.last shouldBe "a" -> 5L
+    }
+
+    "include events of a later request that it is merged with" in {
+      val deletes = new Deletes
+      deletes.enqueue("a", 3)
+      deletes.enqueue("a", Long.MaxValue)
+      deletes.beforeWrite("a", 6)
+      deletes.enqueue("a", 7)
+      deletes.succeed("a", 3)
+      deletes.started.last shouldBe "a" -> 7L
+    }
+  }
+
+  "A persistent actor that starts" must {
+    "wait for the deletes of events that it is going to replay" in {
+      val deletes = new Deletes
+      deletes.finishedAfter("a", 0) shouldBe true
+      deletes.enqueue("a", 5)
+      deletes.enqueue("a", 9)
+      List(0L, 4L, 5L, 8L, 9L).map(deletes.finishedAfter("a", _)) shouldBe List(false, false, false, false, true)
+      deletes.fail("a", 5, failure)
+      deletes.finishedAfter("a", 5) shouldBe false
+      deletes.succeed("a", 9)
+      deletes.finishedAfter("a", 0) shouldBe true
     }
   }
 

@@ -46,10 +46,7 @@ private[scylladb] final class MessagesReader(
   private val selectHighest  = session.prepareOnce(statements.selectHighestSequenceNr)
 
   /** Prepares the statements, to be ready for the first query. */
-  def initialize(): Unit = {
-    sequenceNrs.initialize()
-    selectMessages.futureResult()
-  }
+  def initialize(): Future[Any] = sequenceNrs.initialize().zip(selectMessages.futureResult())
 
   override def deletedTo(persistenceId: String): Future[Long] = sequenceNrs.deletedTo(persistenceId)
 

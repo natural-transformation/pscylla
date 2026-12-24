@@ -65,7 +65,9 @@ private[scylladb] final class JournalStatements(settings: PluginSettings) {
 
   // ---- metadata ----
 
-  def selectDeletedTo: String = s"SELECT deleted_to FROM $metadata WHERE persistence_id = ?"
+  /** `written` is the timestamp of the write, in microseconds. */
+  def selectDeletedTo: String =
+    s"SELECT deleted_to, WRITETIME(deleted_to) AS written FROM $metadata WHERE persistence_id = ?"
 
   def insertDeletedTo: String = s"INSERT INTO $metadata (persistence_id, deleted_to) VALUES (?, ?)"
 

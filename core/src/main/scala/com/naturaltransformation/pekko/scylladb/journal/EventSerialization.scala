@@ -70,18 +70,20 @@ private[scylladb] final class EventSerialization(system: ActorSystem, bucketSize
 
   /** Reads a row of the messages table, or of the tag_views table. */
   def persistentRepr(row: Row): Future[PersistentRepr] =
-    payloads.deserialize(payloadOf(row), async).map { payload =>
-      val event = PersistentRepr(
-        payload,
-        sequenceNr = row.getLong("sequence_nr"),
-        persistenceId = row.getString("persistence_id"),
-        manifest = row.getString("event_manifest"), // manifest for event adapters
-        deleted = false,
-        sender = null,
-        writerUuid = row.getString("writer_uuid")
-      )
-      payloads.readMetadata(row).fold(event)(event.withMetadata)
-    }
+    if (row.isNull("event")) Future.failed(withoutValue(row))
+    else
+      payloads.deserialize(payloadOf(row), async).map { payload =>
+        val event = PersistentRepr(
+          payload,
+          sequenceNr = row.getLong("sequence_nr"),
+          persistenceId = row.getString("persistence_id"),
+          manifest = row.getString("event_manifest"), // manifest for event adapters
+          deleted = false,
+          sender = null,
+          writerUuid = row.getString("writer_uuid")
+        )
+        payloads.readMetadata(row).fold(event)(event.withMetadata)
+      }
 
   def persistentReprAndOffset(row: Row): Future[(PersistentRepr, TimeBasedUUID)] =
     persistentRepr(row).map(_ -> TimeBasedUUID(row.getUuid("timestamp")))
@@ -109,6 +111,13 @@ private[scylladb] final class EventSerialization(system: ActorSystem, bucketSize
       TimeBucket(uuid, bucketSize)
     )
   }
+
+  private def withoutValue(row: Row): Throwable =
+    new IllegalStateException(
+      s"The event of [${row.getString("persistence_id")}] with sequence number [${row.getLong("sequence_nr")}] has no " +
+        "value in the column event. Versions of the Cassandra plugin before 1.0 stored events in another column, which " +
+        "this plugin doesn't read. See docs/migration.md."
+    )
 
   private def payloadOf(row: Row): SerializedPayload =
     SerializedPayload(row.getByteBuffer("event"), row.getString("ser_manifest"), row.getInt("ser_id"))

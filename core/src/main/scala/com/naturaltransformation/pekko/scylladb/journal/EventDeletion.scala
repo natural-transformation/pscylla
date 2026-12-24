@@ -19,6 +19,7 @@ import com.datastax.oss.driver.api.core.cql.Statement
 
 import com.naturaltransformation.pekko.scylladb.journal.Partitions.partitionNr
 import com.naturaltransformation.pekko.scylladb.session.{MissingTable, ScyllaSession}
+import com.naturaltransformation.pekko.scylladb.util.WriteTimestamps
 import com.naturaltransformation.pekko.scylladb.{FutureDone, FutureUnit}
 
 import org.apache.pekko.Done
@@ -36,6 +37,8 @@ private[scylladb] final class EventDeletion(
   private val deleteMessages  = session.prepareOnce(statements.deleteMessages)
   private val insertDeletedTo = session.prepareOnce(statements.insertDeletedTo)
 
+  private val timestamps = new WriteTimestamps
+
   // Don't flood the database when a persistence id has many partitions.
   private val partitionsAtATime = 10
 
@@ -51,18 +54,21 @@ private[scylladb] final class EventDeletion(
    *
    * It must not be higher than the highest sequence number that has been used, because that is where the persistent
    * actor continues. `Long.MaxValue` is an exception. It deletes all events.
+   *
+   * @param limit the last sequence number that may be deleted. It gets lower when new events are about to be written.
    */
-  def deleteTo(persistenceId: String, toSequenceNr: Long): Future[Unit] =
-    if (toSequenceNr == Long.MaxValue) deleteExisting(persistenceId, toSequenceNr)
-    else ifSupported(sequenceNrs.deletedTo(persistenceId).flatMap(delete(persistenceId, _, toSequenceNr)))
+  def deleteTo(persistenceId: String, toSequenceNr: Long, limit: () => Long = () => Long.MaxValue): Future[Unit] =
+    if (toSequenceNr == Long.MaxValue) deleteExisting(persistenceId, toSequenceNr, limit)
+    else ifSupported(sequenceNrs.deletionMark(persistenceId).flatMap(delete(persistenceId, _, toSequenceNr)))
 
   /** Same as `deleteTo`, but `toSequenceNr` may be higher than what has been used. This needs more queries. */
-  def deleteExisting(persistenceId: String, toSequenceNr: Long): Future[Unit] =
+  def deleteExisting(persistenceId: String, toSequenceNr: Long, limit: () => Long = () => Long.MaxValue): Future[Unit] =
     ifSupported {
       for {
-        deletedTo <- sequenceNrs.deletedTo(persistenceId)
-        highest   <- sequenceNrs.highest(persistenceId, deletedTo)
-        _         <- delete(persistenceId, deletedTo, math.min(toSequenceNr, highest))
+        last    <- sequenceNrs.deletionMark(persistenceId)
+        highest <- sequenceNrs.highest(persistenceId, last.sequenceNr)
+        // Read the limit after the search. If that has found a new event, the limit was lowered before it was written.
+        _ <- delete(persistenceId, last, List(toSequenceNr, highest, limit()).min)
       } yield ()
     }
 
@@ -73,10 +79,10 @@ private[scylladb] final class EventDeletion(
   def deleteAll(persistenceId: String): Future[Unit] =
     ifSupported {
       for {
-        deletedTo <- sequenceNrs.deletedTo(persistenceId)
-        highest   <- sequenceNrs.highest(persistenceId, deletedTo)
-        _         <- markDeleted(persistenceId, deletedTo, highest)
-        _         <- deleteRows(persistenceId, deletedTo = 0L, highest)
+        last    <- sequenceNrs.deletionMark(persistenceId)
+        highest <- sequenceNrs.highest(persistenceId, last.sequenceNr)
+        _       <- markDeleted(persistenceId, last, highest)
+        _       <- deleteRows(persistenceId, deletedTo = 0L, highest)
       } yield ()
     }
 
@@ -99,18 +105,26 @@ private[scylladb] final class EventDeletion(
     if (settings.supportDeletes) delete
     else Future.failed(new IllegalArgumentException("Deletes not supported because config support-deletes=off"))
 
-  private def delete(persistenceId: String, deletedTo: Long, toSequenceNr: Long): Future[Unit] =
+  private def delete(persistenceId: String, last: DeletionMark, toSequenceNr: Long): Future[Unit] =
     for {
-      _ <- markDeleted(persistenceId, deletedTo, toSequenceNr)
-      _ <- deleteRows(persistenceId, deletedTo, toSequenceNr)
+      _ <- markDeleted(persistenceId, last, toSequenceNr)
+      _ <- deleteRows(persistenceId, last.sequenceNr, toSequenceNr)
     } yield ()
 
   /** Readers skip the events from now on, even if deleting the rows fails. */
-  private def markDeleted(persistenceId: String, deletedTo: Long, toSequenceNr: Long): Future[Done] =
+  private def markDeleted(persistenceId: String, last: DeletionMark, toSequenceNr: Long): Future[Done] =
     // already deleted same or higher sequence number, don't update deleted_to,
     // but delete the rows (again), may be a retry request
-    if (toSequenceNr <= deletedTo) FutureDone
-    else insertDeletedTo.futureResult().flatMap(ps => execute(ps.bind(persistenceId, toSequenceNr: JLong)))
+    if (toSequenceNr <= last.sequenceNr) FutureDone
+    else {
+      // This mark must win from the last one, also when that was written by a node with a clock that is ahead. And it must
+      // not win from a later one. So decide about its time now. The driver would take the time when it sends the write,
+      // and once more when it sends it to a second node because the first one doesn't answer.
+      val timestamp = math.max(timestamps.next(), last.written + 1)
+      insertDeletedTo.futureResult().flatMap { ps =>
+        execute(ps.bind(persistenceId, toSequenceNr: JLong).setQueryTimestamp(timestamp))
+      }
+    }
 
   private def deleteRows(persistenceId: String, deletedTo: Long, toSequenceNr: Long): Future[Unit] = {
     // Earlier deletes have emptied the partitions before `deletedTo`. But when this is a retry one of them has failed, and
