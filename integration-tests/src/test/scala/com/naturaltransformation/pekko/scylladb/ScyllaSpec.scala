@@ -67,8 +67,8 @@ abstract class ScyllaSpec(overrides: String = "")
   private val counter = new AtomicInteger
 
   /** Another node of the application, which uses the same keyspaces. The test must shut it down. */
-  def newSystem(moreOverrides: String = ""): ActorSystem =
-    ActorSystem(
+  def newSystem(moreOverrides: String = ""): ActorSystem = {
+    val application = ActorSystem(
       getClass.getSimpleName,
       ConfigFactory
         .parseString(moreOverrides)
@@ -76,6 +76,11 @@ abstract class ScyllaSpec(overrides: String = "")
         .withFallback(TestConfig.forKeyspace(keyspace))
         .withFallback(ConfigFactory.load())
     )
+    unhandled.collectFrom(application)
+    application
+  }
+
+  private lazy val unhandled = new UnhandledMessages
 
   override protected def beforeAll(): Unit = {
     super.beforeAll()
@@ -86,6 +91,7 @@ abstract class ScyllaSpec(overrides: String = "")
   override protected def afterAll(): Unit = {
     shutdown(system, duration = 30.seconds)
     TestConfig.dropKeyspace(keyspace)
+    unhandled.ofPlugin shouldBe empty
     super.afterAll()
   }
 

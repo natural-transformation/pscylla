@@ -71,7 +71,7 @@ class TombstoneSpec extends ScyllaSpec("""
       currentEvents(pid) shouldBe List("a", "b", "c")
     }
 
-    "not keep a recovery busy forever when the next partition has nothing else" in {
+    "not keep a query or a recovery busy forever when the next partition has nothing else" in {
       val pid    = newPid()
       val entity = start(pid)
       persist(entity, (1 to 100).map(n => s"e-$n"): _*)

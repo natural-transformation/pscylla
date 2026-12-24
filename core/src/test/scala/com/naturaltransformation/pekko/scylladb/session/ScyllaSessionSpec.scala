@@ -150,6 +150,15 @@ class ScyllaSessionSpec
       closed.futureValue shouldBe Done
       driver.timesClosed shouldBe 1
     }
+
+    "work when the connection can't be opened" in {
+      val opening = Promise[CqlSession]()
+      val session = new ScyllaSession(new Connector(opening.future))
+      session.underlying()
+      val closed = session.close(ExecutionContext.global)
+      opening.failure(failure)
+      closed.futureValue shouldBe Done
+    }
   }
 
   "Selecting rows" must {

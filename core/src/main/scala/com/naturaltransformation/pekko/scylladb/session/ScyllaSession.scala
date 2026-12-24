@@ -13,10 +13,12 @@ package com.naturaltransformation.pekko.scylladb.session
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.FutureConverters._
+import scala.util.{Failure, Success}
 
 import com.datastax.oss.driver.api.core.CqlSession
 import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, BoundStatement, PreparedStatement, Row, Statement}
 
+import com.naturaltransformation.pekko.scylladb.FutureDone
 import com.naturaltransformation.pekko.scylladb.util.RetryableFutureEval
 
 import org.apache.pekko.actor.{ActorSystem, NoSerializationVerificationNeeded}
@@ -113,10 +115,11 @@ final class ScyllaSession private[scylladb] (connect: () => Future[CqlSession])(
    * @param executionContext when used after actor system termination, a different execution context must be provided
    */
   def close(executionContext: ExecutionContext): Future[Done] =
-    connection.current match {
-      case Some(session) =>
-        session.flatMap(_.closeAsync().asScala)(executionContext).map(_ => Done)(executionContext)
-      case None => Future.successful(Done)
+    connection.current.fold(FutureDone) { connecting =>
+      connecting.transformWith {
+        case Success(session) => session.closeAsync().asScala.map(_ => Done)(executionContext)
+        case Failure(_)       => FutureDone // it could not be opened
+      }(executionContext)
     }
 
   /** INTERNAL API: the first page of the result. Read the other pages with [[Pages]]. */

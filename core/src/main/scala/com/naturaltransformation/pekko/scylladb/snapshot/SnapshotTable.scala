@@ -128,13 +128,22 @@ private[scylladb] final class SnapshotTable(system: ActorSystem, session: Scylla
   private def metadataOf(row: Row): SnapshotMetadata =
     SnapshotMetadata(row.getString("persistence_id"), row.getLong("sequence_nr"), row.getLong("timestamp"))
 
-  private def deserialize(metadata: SnapshotMetadata, row: Row): Future[SelectedSnapshot] = {
-    val payload =
-      SerializedPayload(row.getByteBuffer("snapshot_data"), row.getString("ser_manifest"), row.getInt("ser_id"))
-    payloads.deserialize(payload, async = false).map { snapshot =>
-      SelectedSnapshot(payloads.readMetadata(row).fold(metadata)(metadata.withMetadata), snapshot)
+  private def deserialize(metadata: SnapshotMetadata, row: Row): Future[SelectedSnapshot] =
+    if (row.isNull("snapshot_data"))
+      Future.failed(
+        new IllegalStateException(
+          s"The snapshot of [${metadata.persistenceId}] with sequence number [${metadata.sequenceNr}] has no value in " +
+            "the column snapshot_data. Versions of the Cassandra plugin before 1.0 stored snapshots in another column, " +
+            "which this plugin doesn't read. See docs/migration.md."
+        )
+      )
+    else {
+      val payload =
+        SerializedPayload(row.getByteBuffer("snapshot_data"), row.getString("ser_manifest"), row.getInt("ser_id"))
+      payloads.deserialize(payload, async = false).map { snapshot =>
+        SelectedSnapshot(payloads.readMetadata(row).fold(metadata)(metadata.withMetadata), snapshot)
+      }
     }
-  }
 
   private def execute[T <: Statement[T]](statement: Statement[T]): Future[Done] =
     session.executeWrite(statement.setExecutionProfileName(settings.writeProfile))
