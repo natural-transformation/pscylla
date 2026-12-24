@@ -43,9 +43,13 @@ private[scylladb] object TagWriters {
    *
    * @param checkActor whether to drop the events when the persistent actor is not running any more. Its next recovery
    *                   writes them. Reconciliation runs without persistent actors, so it doesn't want this check.
+   * @param timeout how long to wait for the tag writers
    */
-  final case class WriteEvents(events: Seq[Serialized], checkActor: Boolean = true)
-      extends NoSerializationVerificationNeeded
+  final case class WriteEvents(
+    events: Seq[Serialized],
+    checkActor: Boolean = true,
+    timeout: Timeout = Timeout(10.seconds)
+  ) extends NoSerializationVerificationNeeded
   case object ActorNotRunning
 
   final case class FlushAllTagWriters(timeout: Timeout)
@@ -120,7 +124,7 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
       val flushes = tagActors.keySet.toList.map(askTagActor(_, Flush)(flushTimeout))
       Future.sequence(flushes).map(_ => AllFlushed).pipeTo(sender())
 
-    case WriteEvents(events, checkActor) =>
+    case WriteEvents(events, checkActor, writeTimeout) =>
       if (checkActor && !events.forall(event => currentPersistentActors.contains(event.persistenceId))) {
         log.warning(
           "received events but actor not active (dropping, will be resolved when actor restarts): [{}]",
@@ -131,7 +135,7 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
         // the order of the events is kept within each tag
         val byTag = events.flatMap(event => event.tags.toList.map(_ -> event)).groupMap(_._1)(_._2)
         Future
-          .traverse(byTag.toList) { case (tag, tagged) => askTagActor(tag, TagWrite(tagged)) }
+          .traverse(byTag.toList) { case (tag, tagged) => askTagActor(tag, TagWrite(tagged))(writeTimeout) }
           .map { answers =>
             if (answers.contains(ActorNotRunning)) ActorNotRunning
             else {

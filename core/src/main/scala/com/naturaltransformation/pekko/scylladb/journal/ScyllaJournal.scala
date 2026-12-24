@@ -146,7 +146,7 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
   // due to this failing
   private def writeTags(events: Seq[Serialized]): Future[Any] = {
     implicit val timeout: Timeout = Timeout(tagSettings.tagWriteTimeout)
-    tagWriters.fold[Future[Any]](FutureDone)(_ ? WriteEvents(events))
+    tagWriters.fold[Future[Any]](FutureDone)(_ ? WriteEvents(events, timeout = timeout))
   }
 
   private def trackWrite(persistenceId: String, write: Future[Any]): Unit = {

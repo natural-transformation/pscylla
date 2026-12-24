@@ -79,7 +79,7 @@ class TagScanningSpec
       val before     = System.nanoTime()
       (1 to 4).foreach(_ => stopBeforeTagWrite(pid, tag))
       start(pid)
-      // Without an answer for a dropped write, each of the four recoveries after one waits 10 seconds for it.
+      // Without an answer for a dropped write, each of the four recoveries would wait for it until tag-write-timeout.
       (System.nanoTime() - before).nanos should be < 35.seconds
       tagNumbers(tag, pid) shouldBe numbered(1L to 12L)
     }
