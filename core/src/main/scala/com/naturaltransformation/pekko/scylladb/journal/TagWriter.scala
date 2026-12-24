@@ -56,7 +56,10 @@ private[scylladb] object TagWriter {
       )
       with NoStackTrace
 
-  /** Write events of one persistence id. Answered with `Done` when they have been written. */
+  /**
+   * Write events of one persistence id. Answered with `Done` when they have been written, or with `ActorNotRunning`
+   * when they have been dropped because the persistent actor has stopped.
+   */
   final case class TagWrite(events: Seq[Serialized]) extends NoSerializationVerificationNeeded
 
   /** Reset tag pid sequence numbers to the given [[TagProgress]] and discard any messages for its persistence id. */
@@ -145,6 +148,9 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
     case _ => None
   }
 
+  // The flush interval is 0 by default. Don't use that to try again, because the database may have a problem.
+  private val minRetryDelay = 100.millis
+
   private val minDurationBetweenWarnings = 5.seconds
   private var nextBufferWarning          = Deadline.now
   private var nextBufferFullError        = Deadline.now
@@ -160,6 +166,7 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
   private def idle(buffer: Buffer, tagPidSequenceNrs: Map[PersistenceId, TagPidSequenceNr]): Receive = {
     case DropState(pid) =>
       log.debug("Dropping state for pid: {}", pid)
+      answerDropped(buffer, pid)
       become(idle(buffer.remove(pid), tagPidSequenceNrs - pid))
 
     case InternalFlush =>
@@ -184,6 +191,7 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
 
     case ResetPersistenceId(_, progress) =>
       log.debug("Resetting pid {}. TagProgress {}", progress.persistenceId, progress)
+      answerDropped(buffer, progress.persistenceId)
       become(
         idle(
           buffer.remove(progress.persistenceId),
@@ -208,6 +216,7 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
   ): Receive = {
     case DropState(pid) =>
       log.debug("Dropping state for pid: [{}]", pid)
+      answerDropped(buffer, pid)
       become(writeInProgress(buffer.removeDuringWrite(pid), tagPidSequenceNrs - pid, awaitingFlush))
 
     case InternalFlush =>
@@ -249,13 +258,14 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
           "The write will be retried. Reason {}",
         reason
       )
-      timers.startSingleTimer(FlushKey, InternalFlush, settings.flushInterval)
+      timers.startSingleTimer(FlushKey, InternalFlush, settings.flushInterval.max(minRetryDelay))
       parent ! TagWriters.TagWriteFailed(reason)
       awaitingFlush.foreach(_ ! Status.Failure(reason))
       become(idle(buffer.writeFailed(), tagPidSequenceNrs))
 
     case ResetPersistenceId(_, progress) =>
       log.debug("Resetting persistence id {}. TagProgress {}", progress.persistenceId, progress)
+      answerDropped(buffer, progress.persistenceId)
       become(
         writeInProgress(
           buffer.removeDuringWrite(progress.persistenceId),
@@ -316,8 +326,19 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
               formatOffset(progress.offset)
             )
             parent ! TagWriters.TagWriteFailed(e)
+            parent ! TagWriters.ProgressNotSaved(pid)
         }
     }
+
+  /**
+   * Answers the writes of a persistence id that are about to be dropped. Without this the journal would wait for them
+   * until a timeout, and the next recovery of the persistence id waits for the journal.
+   */
+  private def answerDropped(buffer: Buffer, persistenceId: PersistenceId): Unit =
+    (buffer.nextBatch ++ buffer.pending)
+      .filter(_.persistenceId == persistenceId)
+      .flatMap(_.ack)
+      .foreach(_ ! TagWriters.ActorNotRunning)
 
   private def bufferFull(buffer: Buffer): Boolean =
     settings.maxBufferSize > 0 && buffer.size >= settings.maxBufferSize
