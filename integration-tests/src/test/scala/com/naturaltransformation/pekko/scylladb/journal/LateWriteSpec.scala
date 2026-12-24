@@ -27,8 +27,7 @@ import org.apache.pekko.persistence.journal.Tagged
  * So there are two events with the same sequence number. The replay filter of Pekko drops the one of the old writer. But
  * it can only do that when it gets both of them.
  */
-class LateWriteSpec
-    extends ScyllaSpec("""
+class LateWriteSpec extends ScyllaSpec("""
       # Pekko replays events in batches. A late write must not push other events out of a batch.
       pekko.persistence.scylladb.journal.replay-batch-size = 10
     """) {

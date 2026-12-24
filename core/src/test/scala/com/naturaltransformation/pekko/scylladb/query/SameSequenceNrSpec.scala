@@ -87,9 +87,12 @@ class SameSequenceNrSpec
         writes        <- Gen.listOf(Gen.choose(1, partitionSize))
         // how often each event is there
         copies <- Gen.listOfN(writes.sum, Gen.frequency(3 -> 1, 1 -> 2, 1 -> 3))
-      } yield (partitionSize, FakeMessages.written(writes, partitionSize).zip(copies).flatMap { case (event, times) =>
-        List.fill(times)(event)
-      })
+      } yield (
+        partitionSize,
+        FakeMessages.written(writes, partitionSize).zip(copies).flatMap { case (event, times) =>
+          List.fill(times)(event)
+        }
+      )
 
       forAll(layouts, cuts, Gen.choose(0L, 10L), Gen.choose(0L, 30L), Gen.choose(0, 20)) {
         case ((partitionSize, stored), cut, from, to, max) =>
