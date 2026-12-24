@@ -89,9 +89,11 @@ private[scylladb] final case class Buffer(
 
   def add(write: AwaitingWrite): Buffer = {
     val firstTimeBucket = write.timeBucket
-    if (firstTimeBucket != write.events.last._1.timeBucket) {
+    // Keep the order of the events. An event can be in an earlier time bucket than the one before it, when it was
+    // written by another node with a clock that is behind.
+    val (first, rest) = write.events.span(_._1.timeBucket == firstTimeBucket)
+    if (rest.nonEmpty) {
       // this write needs broken up as it spans multiple time buckets
-      val (first, rest) = write.events.partition(_._1.timeBucket == firstTimeBucket)
       add(AwaitingWrite(first, None)).add(AwaitingWrite(rest, write.ack))
     } else {
       // common case
@@ -99,10 +101,10 @@ private[scylladb] final case class Buffer(
       if (writeRequired) {
         // add them to pending, any time bucket changes will be detected later
         copy(size = newSize, pending = pending :+ write)
-      } else if (nextBatch.headOption.exists(oldest => TimeUuids.ordering.lt(write.timeUuid, oldest.timeUuid))) {
+      } else if (canGoFirst(write)) {
         // rare case where events have been received out of order, just re-build the buffer
         require(pending.isEmpty)
-        rebuild((nextBatch :+ write).sortBy(_.timeUuid)(TimeUuids.ordering), newSize)
+        rebuild(write +: nextBatch, newSize)
       } else if (nextBatch.headOption.exists(_.timeBucket != firstTimeBucket)) {
         // time bucket has changed
         copy(size = newSize, pending = pending :+ write, writeRequired = true)
@@ -121,6 +123,14 @@ private[scylladb] final case class Buffer(
       }
     }
   }
+
+  /**
+   * Whether the write is older than the next batch. It must not overtake events of the same persistence id, because
+   * those have to be written in order.
+   */
+  private def canGoFirst(write: AwaitingWrite): Boolean =
+    nextBatch.headOption.exists(first => TimeUuids.ordering.lt(write.timeUuid, first.timeUuid)) &&
+      !nextBatch.exists(_.persistenceId == write.persistenceId)
 
   /** Adds a write without looking at it, for when a write is in progress. */
   def addPending(write: AwaitingWrite): Buffer =
