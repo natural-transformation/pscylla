@@ -23,9 +23,10 @@ import com.naturaltransformation.pekko.scylladb.schema.JournalSchema
 import com.naturaltransformation.pekko.scylladb.{PluginSettings, ScyllaSpec, TagFixtures}
 
 import org.apache.pekko.actor.ActorSystem
+import org.apache.pekko.event.Logging
 import org.apache.pekko.persistence.journal.Tagged
 import org.apache.pekko.persistence.query.NoOffset
-import org.apache.pekko.testkit.EventFilter
+import org.apache.pekko.testkit.{EventFilter, TestProbe}
 
 /** What happens when the tables for tags can't be used for a while, although the messages table can. */
 class TagWriteFailuresSpec
@@ -94,6 +95,27 @@ class TagWriteFailuresSpec
         }
         expectMsg(60.seconds, Persisted)
         tagNumbers(tag, pid) shouldBe numbered(1L to 2L)
+      }
+    }
+  }
+
+  "A tag write that fails" must {
+    "not be tried again without a pause" in {
+      // With an interval of 0 tags are written as soon as possible. That is the default.
+      withNode("flush-interval = 0ms, tag-write-timeout = 3s") { node =>
+        val entity   = start(newPid(), in = node)
+        val warnings = TestProbe()(node)
+        node.eventStream.subscribe(warnings.ref, classOf[Logging.Warning])
+        without("tag_views", schema.createTagViews) {
+          watch(entity)
+          entity ! Persist(List(Tagged("1", Set(newTag()))))
+          expectTerminated(entity, 60.seconds)
+        }
+        val attempts = warnings.receiveWhile(max = 1.second, idle = 200.millis) { case Logging.Warning(_, _, message) =>
+          message.toString
+        }
+        // It is tried again for three seconds, with 100 ms in between.
+        attempts.count(_.startsWith("Writing tags has failed")) should (be > 1 and be < 50)
       }
     }
   }
