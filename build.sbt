@@ -1,0 +1,66 @@
+val scala3Version       = "3.3.9"
+val pekkoVersion        = "2.0.0"
+val scyllaDriverVersion = "4.19.4.1"
+
+val logbackVersion        = "1.6.10"
+val scalaTestVersion      = "3.2.20"
+val scalaTestCheckVersion = "3.2.20.0"
+val testcontainersVersion = "2.0.5"
+
+ThisBuild / scalaVersion := scala3Version
+ThisBuild / version      := "0.1.0-SNAPSHOT"
+ThisBuild / organization := "com.natural-transformation"
+
+val commonSettings = Seq(
+  licenses := Seq("Apache-2.0" -> uri("http://www.apache.org/licenses/LICENSE-2.0.txt")),
+  scalacOptions ++= Seq("-encoding", "UTF-8", "-deprecation", "-feature", "-unchecked", "-release:17"),
+  // Every suite has its own ActorSystem, so run the tests in a JVM of their own.
+  Test / fork := true,
+  // Show full stack traces and test case durations.
+  Test / testOptions += Tests.Argument(TestFrameworks.ScalaTest, "-oDF")
+)
+
+lazy val core = project
+  .in(file("core"))
+  .settings(
+    commonSettings,
+    name        := "pekko-scylladb",
+    description := "Pekko Persistence journal, snapshot store and queries for ScyllaDB",
+    libraryDependencies ++= Seq(
+      "com.scylladb"      % "java-driver-core"         % scyllaDriverVersion,
+      "org.apache.pekko" %% "pekko-cluster-tools"      % pekkoVersion,
+      "org.apache.pekko" %% "pekko-discovery"          % pekkoVersion,
+      "org.apache.pekko" %% "pekko-persistence"        % pekkoVersion,
+      "org.apache.pekko" %% "pekko-persistence-query"  % pekkoVersion,
+      "org.apache.pekko" %% "pekko-stream"             % pekkoVersion,
+      "ch.qos.logback"    % "logback-classic"          % logbackVersion        % Test,
+      "org.apache.pekko" %% "pekko-stream-testkit"     % pekkoVersion          % Test,
+      "org.apache.pekko" %% "pekko-testkit"            % pekkoVersion          % Test,
+      "org.scalatest"    %% "scalatest"                % scalaTestVersion      % Test,
+      "org.scalatestplus" %% "scalacheck-1-19"         % scalaTestCheckVersion % Test
+    )
+  )
+
+/** Runs against a real ScyllaDB. Set SCYLLADB_CONTACT_POINT or SCYLLADB_IMAGE to choose it, see ScyllaDb.scala. */
+lazy val integrationTests = project
+  .in(file("integration-tests"))
+  .dependsOn(core % "compile->compile;test->test")
+  .settings(
+    commonSettings,
+    name           := "pekko-scylladb-integration-tests",
+    publish / skip := true,
+    // Most of the time is spent waiting for timers. So run some suites at the same time in one JVM, on one server.
+    Test / testForkedParallel    := true,
+    Test / testForkedParallelism := Some(4),
+    libraryDependencies ++= Seq(
+      "org.apache.pekko" %% "pekko-actor-testkit-typed" % pekkoVersion          % Test,
+      "org.apache.pekko" %% "pekko-persistence-tck"     % pekkoVersion          % Test,
+      "org.apache.pekko" %% "pekko-persistence-typed"   % pekkoVersion          % Test,
+      "org.testcontainers" % "testcontainers"           % testcontainersVersion % Test
+    )
+  )
+
+lazy val root = project
+  .in(file("."))
+  .aggregate(core, integrationTests)
+  .settings(name := "pekko-scylladb-root", publish / skip := true)

@@ -1,0 +1,41 @@
+/*
+ * Copyright 2026 Natural Transformation BV
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.naturaltransformation.pekko.scylladb.schema
+
+/** INTERNAL API: helpers to build CQL text. Only for schema statements, which can't have bind parameters. */
+private[scylladb] object Cql {
+
+  // Letters, digits and underscores, starting with a letter. ScyllaDB has the same rule for quoted names,
+  // where the quotes only make the name case-sensitive.
+  private val Identifier = """[a-zA-Z][a-zA-Z0-9_]{0,47}|"[a-zA-Z][a-zA-Z0-9_]{0,47}""""
+
+  /** Returns the name of a keyspace or table if it is valid, and throws an `IllegalArgumentException` otherwise. */
+  def validIdentifier(kind: String, name: String): String = {
+    require(
+      name.matches(Identifier),
+      s"Invalid $kind name [$name]. It must start with a letter and may have up to 48 letters, digits and " +
+      "underscores. Put it in double quotes to make it case-sensitive.")
+    name
+  }
+
+  /** A CQL string literal. */
+  def literal(value: Any): String = s"'${value.toString.replace("'", "''")}'"
+
+  /** A CQL map literal. */
+  def map(entries: Iterable[(String, String)]): String =
+    entries.map { case (key, value) => s"${literal(key)}: $value" }.mkString("{", ", ", "}")
+}

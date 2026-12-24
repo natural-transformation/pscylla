@@ -1,0 +1,164 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * license agreements; and to You under the Apache License, version 2.0:
+ *
+ *   https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * This file was part of the Apache Pekko project, which was derived from Akka.
+ * It has been changed for ScyllaDB by the pekko-scylladb project, which is
+ * not affiliated with the Apache Software Foundation.
+ */
+
+package com.naturaltransformation.pekko.scylladb.journal
+
+import java.lang.{ Long => JLong }
+import java.util.UUID
+
+import scala.concurrent.{ ExecutionContext, Future }
+
+import com.datastax.oss.driver.api.core.cql.{ BatchStatement, BatchType, BoundStatement, PreparedStatement, Statement }
+
+import com.naturaltransformation.pekko.scylladb.serialization.PayloadSerialization
+import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
+import com.naturaltransformation.pekko.scylladb.{ PersistenceId, SequenceNr, Tag, TagPidSequenceNr }
+
+import org.apache.pekko.stream.scaladsl.Source
+import org.apache.pekko.{ Done, NotUsed }
+
+/**
+ * INTERNAL API: how far the events of a persistence id have been written to the tag_views table for one tag.
+ *
+ * @param sequenceNr sequence number of the last event with the tag
+ * @param tagPidSequenceNr number of that event within the tag
+ */
+private[scylladb] final case class TagProgress(
+    persistenceId: PersistenceId,
+    sequenceNr: SequenceNr,
+    tagPidSequenceNr: TagPidSequenceNr)
+
+/** INTERNAL API: what the tag writers need from the database. */
+private[scylladb] trait TagStorage {
+
+  /** Writes events to the tag_views table. They must be in the same time bucket. */
+  def writeEvents(tag: Tag, events: Seq[(Serialized, TagPidSequenceNr)]): Future[Done]
+
+  def writeProgress(tag: Tag, progress: TagProgress, offset: UUID): Future[Done]
+
+  /** Saves where to start looking for missing tag writes when the persistence id recovers. */
+  def writeScanning(persistenceId: PersistenceId, sequenceNr: SequenceNr): Future[Done]
+}
+
+/** INTERNAL API: reads and writes the tables of events by tag. */
+private[scylladb] final class TagTables(
+    session: ScyllaSession,
+    statements: JournalStatements,
+    writeProfile: String,
+    readProfile: String)(implicit ec: ExecutionContext)
+    extends TagStorage {
+
+  private val insertTagView = session.prepareOnce(statements.insertTagView)
+  private val insertTagProgress = session.prepareOnce(statements.insertTagProgress)
+  private val insertTagScanning = session.prepareOnce(statements.insertTagScanning)
+  private val selectTagProgress = session.prepareOnce(statements.selectTagProgressForPersistenceId)
+  private val selectTagScanning = session.prepareOnce(statements.selectTagScanningForPersistenceId)
+  private val deleteTagView = session.prepareOnce(statements.deleteTagView)
+
+  /** Prepares the statements of the journal, to be ready for the first write and recovery. */
+  def initialize(): Unit =
+    List(insertTagView, insertTagProgress, insertTagScanning, selectTagProgress, selectTagScanning)
+      .foreach(_.futureResult())
+
+  override def writeEvents(tag: Tag, events: Seq[(Serialized, TagPidSequenceNr)]): Future[Done] =
+    insertTagView.futureResult().flatMap { ps =>
+      val rows = events.map { case (event, tagPidSequenceNr) => bindEvent(ps, tag, event, tagPidSequenceNr) }
+      execute(BatchStatement.newInstance(BatchType.UNLOGGED, rows: _*))
+    }
+
+  override def writeProgress(tag: Tag, progress: TagProgress, offset: UUID): Future[Done] =
+    insertTagProgress.futureResult().flatMap { ps =>
+      execute(
+        ps.bind(
+          progress.persistenceId,
+          tag,
+          progress.sequenceNr: JLong,
+          progress.tagPidSequenceNr: JLong,
+          offset))
+    }
+
+  override def writeScanning(persistenceId: PersistenceId, sequenceNr: SequenceNr): Future[Done] =
+    insertTagScanning.futureResult().flatMap(ps => execute(ps.bind(persistenceId, sequenceNr: JLong)))
+
+  /** The progress of every tag that the persistence id has used. That are not many, so it is fine to collect them. */
+  def readProgress(persistenceId: PersistenceId): Future[Map[Tag, TagProgress]] =
+    for {
+      ps <- selectTagProgress.futureResult()
+      rows <- session.selectAll(ps.bind(persistenceId).setExecutionProfileName(readProfile))
+    } yield rows.map { row =>
+      row.getString("tag") ->
+      TagProgress(persistenceId, row.getLong("sequence_nr"), row.getLong("tag_pid_sequence_nr"))
+    }.toMap
+
+  def readScanning(persistenceId: PersistenceId): Future[Option[SequenceNr]] =
+    for {
+      ps <- selectTagScanning.futureResult()
+      row <- session.selectOne(ps.bind(persistenceId).setExecutionProfileName(readProfile))
+    } yield row.map(_.getLong("sequence_nr"))
+
+  /** All tags, with duplicates. This is not efficient, because it reads the whole tag_write_progress table. */
+  def allTags(): Source[Tag, NotUsed] =
+    Source
+      .future(session.prepare(statements.selectAllTags))
+      .flatMapConcat(ps => session.select(ps.bind().setExecutionProfileName(readProfile)))
+      .map(_.getString("tag"))
+
+  def deleteEvent(
+      tag: Tag,
+      bucket: TimeBucket,
+      offset: UUID,
+      persistenceId: PersistenceId,
+      tagPidSequenceNr: TagPidSequenceNr): Future[Done] =
+    deleteTagView.futureResult().flatMap { ps =>
+      execute(ps.bind(tag, bucket.key: JLong, offset, persistenceId, tagPidSequenceNr: JLong))
+    }
+
+  def deleteProgress(tag: Tag, persistenceId: PersistenceId): Future[Done] =
+    prepareAndExecute(statements.deleteTagProgress, persistenceId, tag)
+
+  /** The next recovery of the persistence id then looks at all events to find missing tag writes. */
+  def deleteScanning(persistenceId: PersistenceId): Future[Done] =
+    prepareAndExecute(statements.deleteTagScanning, persistenceId)
+
+  /** Caution: this removes all data from all tag related tables. */
+  def truncateAll(): Future[Done] =
+    Future
+      .traverse(List(statements.truncateTagViews, statements.truncateTagProgress, statements.truncateTagScanning))(
+        prepareAndExecute(_))
+      .map(_ => Done)
+
+  private def bindEvent(
+      ps: PreparedStatement,
+      tag: Tag,
+      event: Serialized,
+      tagPidSequenceNr: TagPidSequenceNr): BoundStatement = {
+    val required = ps
+      .bind()
+      .setString("tag_name", tag)
+      .setLong("timebucket", event.timeBucket.key)
+      .setUuid("timestamp", event.timeUuid)
+      .setLong("tag_pid_sequence_nr", tagPidSequenceNr)
+      .setByteBuffer("event", event.event.bytes)
+      .setString("event_manifest", event.eventAdapterManifest)
+      .setString("persistence_id", event.persistenceId)
+      .setLong("sequence_nr", event.sequenceNr)
+      .setInt("ser_id", event.event.serId)
+      .setString("ser_manifest", event.event.serManifest)
+      .setString("writer_uuid", event.writerUuid)
+    event.meta.fold(required)(PayloadSerialization.bindMetadata(required, _))
+  }
+
+  private def prepareAndExecute(statement: String, values: AnyRef*): Future[Done] =
+    session.prepare(statement).flatMap(ps => execute(ps.bind(values: _*)))
+
+  private def execute[T <: Statement[T]](statement: Statement[T]): Future[Done] =
+    session.executeWrite(statement.setExecutionProfileName(writeProfile))
+}

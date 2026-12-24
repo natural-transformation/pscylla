@@ -1,0 +1,27 @@
+pekko-scylladb
+Copyright 2026 Natural Transformation BV
+
+This product is not affiliated with, or endorsed by, the Apache Software Foundation or ScyllaDB, Inc.
+
+---------------
+
+This product is based on Apache Pekko Persistence Cassandra 2.0.0, and its session handling on Apache Pekko
+Connectors 2.0.0. The files that have been changed carry a notice about that. The notices of those products follow.
+
+Apache Pekko Persistence Cassandra
+Copyright 2022-2026 The Apache Software Foundation
+
+Apache Pekko Connectors
+Copyright 2022-2026 The Apache Software Foundation
+
+These products include software developed at
+The Apache Software Foundation (https://www.apache.org/).
+
+These products contain significant parts that were originally based on software from Lightbend (Akka <https://akka.io/>).
+Copyright (C) 2009-2022 Lightbend Inc. <https://www.lightbend.com>
+
+Apache Pekko Persistence Cassandra is derived from Akka Persistence Cassandra 1.0.x, the last version that was
+distributed under the Apache License, Version 2.0 License.
+
+Apache Pekko Connectors is derived from Alpakka 4.0.x, the last version that was distributed under the
+Apache License, Version 2.0 License.
