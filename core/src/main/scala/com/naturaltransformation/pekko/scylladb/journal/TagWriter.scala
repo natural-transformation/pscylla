@@ -241,7 +241,10 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
     case TagWriteDone(summary) =>
       log.debug("Tag write done: {}", summary)
       buffer.nextBatch.flatMap(_.ack).foreach(_ ! Done)
-      saveProgress(summary)
+      // Not for a persistence id that has been dropped during the write. Its persistent actor may already run on another
+      // node, which has saved newer progress. The next recovery finds the events that have been written here.
+      val stillHere = buffer.nextBatch.map(_.persistenceId).toSet
+      saveProgress(summary.filter { case (pid, _) => stillHere(pid) })
       val nextBuffer = buffer.writeComplete()
       if (awaitingFlush.nonEmpty && nextBuffer.nonEmpty) {
         log.debug("External flush request, flushing pending events")

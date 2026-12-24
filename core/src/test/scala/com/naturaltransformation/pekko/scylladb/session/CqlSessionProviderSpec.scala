@@ -179,7 +179,7 @@ class CqlSessionProviderSpec
       config.getString("basic.session-name") shouldBe "from-the-default-section"
       val profiles = config.getConfig("profiles")
       profiles.getString("pekko-persistence-scylladb-profile.basic.request.consistency") shouldBe "LOCAL_QUORUM"
-      profiles.getString("pekko-persistence-scylladb-snapshot-profile.basic.request.consistency") shouldBe "ONE"
+      profiles.getString("pekko-persistence-scylladb-snapshot-profile.basic.request.consistency") shouldBe "QUORUM"
     }
 
     "have the profiles of the journal and the snapshot store" in {
@@ -198,7 +198,7 @@ class CqlSessionProviderSpec
         driver.getProfile(name).getBoolean(DefaultDriverOption.REQUEST_DEFAULT_IDEMPOTENCE) shouldBe true
       }
       List(settings.snapshotSettings.readProfile, settings.snapshotSettings.writeProfile).foreach { name =>
-        driver.getProfile(name).getString(DefaultDriverOption.REQUEST_CONSISTENCY) shouldBe "ONE"
+        driver.getProfile(name).getString(DefaultDriverOption.REQUEST_CONSISTENCY) shouldBe "QUORUM"
         driver.getProfile(name).getBoolean(DefaultDriverOption.REQUEST_DEFAULT_IDEMPOTENCE) shouldBe true
       }
     }

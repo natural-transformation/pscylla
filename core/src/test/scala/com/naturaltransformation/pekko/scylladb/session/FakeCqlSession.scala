@@ -26,6 +26,7 @@ import scala.jdk.FutureConverters._
 
 import com.datastax.oss.driver.api.core.CqlSession
 import com.datastax.oss.driver.api.core.cql._
+import com.datastax.oss.driver.api.core.metadata.Metadata
 
 import com.naturaltransformation.pekko.scylladb.FakeDb
 
@@ -73,6 +74,9 @@ final class FakeCqlSession(answer: FakeRequest => Future[AsyncResultSet] = _ => 
     case ("prepareAsync", List(cql: String))             =>
       prepareCalls.add(cql)
       failPrepare.fold(Future.successful(preparedStatement(cql)))(Future.failed(_)).asJava
+    // The creation of tables waits until all nodes know them. There are no nodes here.
+    case ("getMetadata", Nil) =>
+      proxy[Metadata](classOf[Metadata]) { case ("getNodes", Nil) => java.util.Collections.emptyMap() }
     case ("closeAsync", Nil) =>
       closeCalls.incrementAndGet()
       Future.successful(null).asJava

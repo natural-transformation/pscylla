@@ -168,7 +168,11 @@ private[scylladb] class TagWriters(settings: TagWriterSettings, storage: TagStor
 
     case TagWriteFailed(_) => forgetScanning()
 
-    case ProgressNotSaved(pid) => withoutScanning += pid
+    case ProgressNotSaved(pid) =>
+      withoutScanning += pid
+      // Later events may have been written before this was known.
+      pendingScanning -= pid
+      toBeWrittenScanning -= pid
 
     case PersistentActorStarting(pid, persistentActor) =>
       // the journal can be used without an actor, for example in tests

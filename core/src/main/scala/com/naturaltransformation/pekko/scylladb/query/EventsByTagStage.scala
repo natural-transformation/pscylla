@@ -65,7 +65,12 @@ private[scylladb] object EventsByTagStage {
 /**
  * INTERNAL API: walks the tag_views table.
  *
- * It goes from one time bucket to the next. In the last one a current query completes, and a live query polls for more.
+ * For current queries:
+ * Moves to the next timebucket when there are no more events. If
+ * the current time bucket is today then the query ends when it is exhausted.
+ *
+ * For live queries:
+ * Plays all events up to this current time bucket. Scheduling a timer to poll for more.
  *
  * @param endOffset where a current query ends. Live queries don't have it.
  * @param refreshInterval how often a live query looks for new events. Current queries don't have it.
@@ -127,7 +132,10 @@ private[scylladb] final class EventsByTagStage(
         case Poll | OneOffPoll | TagNotification(_) =>
           if (state == Idle) search.fold(query())(continueSearch)
           else announced = announced || timerKey.isInstanceOf[TagNotification]
-        case Cleanup   => settings.cleanUpPersistenceIds.foreach(age => known = known.withoutOlderThan(age, now()))
+        case Cleanup =>
+          settings.cleanUpPersistenceIds.foreach { age =>
+            known = known.withoutOlderThan(age, now(), query = Uuids.unixTimestamp(fromOffset))
+          }
         case BackTrack => backTrack()
         case other     => throw new IllegalStateException("Unexpected timerKey: " + other)
       }
@@ -201,19 +209,15 @@ private[scylladb] final class EventsByTagStage(
             fromOffset = event.offset
           case Some(last) =>
             log.info("[{}] Missing event. Expected sequence nr: {}, actual: {}", tag, last.tagPidSequenceNr + 1, event)
-            startSearch(missing = event.tagPidSequenceNr - last.tagPidSequenceNr - 1) {
-              val deadline = Deadline.now + settings.eventsByTagGapTimeout
-              MissingEventsSearch.between(last, event, settings.eventualConsistency, settings.bucketSize, deadline)
-            }
+            // The clock of another node may be behind. Then the missing event can have a lower offset than the last one.
+            val from = Uuids.startOf(Uuids.unixTimestamp(last.offset) - settings.eventualConsistency.toMillis)
+            searchBefore(event, Some(last.tagPidSequenceNr), from)
           case None if event.tagPidSequenceNr == 1 || mayBeFirst => emit(event)
           case None                                              =>
             // This could either be that the events are before the offset, that the metadata has been dropped or that
             // they are delayed.
             log.debug("[{}] First event of persistence id doesn't have number 1. Looking for others. {}", tag, event)
-            startSearch(missing = event.tagPidSequenceNr - 1) {
-              val deadline = Deadline.now + settings.newPersistenceIdScanTimeout
-              MissingEventsSearch.before(event, 1L, mustExist = false, startOfSearch, settings.bucketSize, deadline)
-            }
+            searchBefore(event, lastKnown = None, startOfSearch)
         }
 
       private def emit(event: TagViewRow): Unit = {
@@ -254,11 +258,37 @@ private[scylladb] final class EventsByTagStage(
       /** Missing events are not looked for before the start of the previous bucket, or before the start of the query. */
       private def startOfSearch: UUID = TimeUuids.max(Uuids.startOf(currentBucket.previous(1).key), start.offset)
 
-      /** Check the number of missing events first, because the search keeps all numbers in memory. */
-      private def startSearch(missing: Long)(newSearch: => MissingEventsSearch): Unit =
+      /**
+       * The clock of the node that has written the missing events may be ahead. Then they can have a higher offset than
+       * the event after them. They are only looked for in the same bucket.
+       */
+      private def endOfSearch(offset: UUID): UUID = {
+        val endOfBucket = TimeBucket(offset, settings.bucketSize).next().key - 1
+        Uuids.endOf(math.min(Uuids.unixTimestamp(offset) + settings.eventualConsistency.toMillis, endOfBucket))
+      }
+
+      private def searchBefore(event: TagViewRow, lastKnown: Option[TagPidSequenceNr], from: UUID): Unit =
+        // events that may be before the offset of the query are not missing
+        startSearch(missing = lastKnown.fold(0L)(event.tagPidSequenceNr - _ - 1)) {
+          MissingEventsSearch.before(
+            event,
+            lastKnown,
+            from,
+            to = endOfSearch(event.offset),
+            settings.bucketSize,
+            requiredDeadline = Deadline.now + settings.eventsByTagGapTimeout,
+            optionalDeadline = Deadline.now + settings.newPersistenceIdScanTimeout
+          )
+        }
+
+      /** Check the number of missing events first, because a search keeps all numbers in memory. */
+      private def unlessTooMany(missing: Long)(continue: => Unit): Unit =
         if (missing > settings.maxMissingToSearch)
           failStage(new RuntimeException(s"$missing missing tagged events for tag [$tag]. Failing without search"))
-        else {
+        else continue
+
+      private def startSearch(missing: Long)(newSearch: => MissingEventsSearch): Unit =
+        unlessTooMany(missing) {
           search = Some(newSearch)
           state match {
             // let the current query finish and then look for missing
@@ -272,11 +302,12 @@ private[scylladb] final class EventsByTagStage(
         readPage(reader.events(tag, current.bucket, current.from, current.to))
       }
 
-      private def lookAt(current: MissingEventsSearch, event: TagViewRow): Unit = {
-        val next = current.lookAt(event)
-        search = Some(next)
-        if (next.isComplete) searchFinished(next)
-      }
+      private def lookAt(current: MissingEventsSearch, event: TagViewRow): Unit =
+        unlessTooMany(current.missingAfter(event)) {
+          val next = current.lookAt(event)
+          search = Some(next)
+          if (next.isComplete) searchFinished(next)
+        }
 
       private def searchFinishedBucket(current: MissingEventsSearch): Unit =
         current.previousBucket match {
@@ -343,6 +374,12 @@ private[scylladb] final class EventsByTagStage(
           }
         }
 
+      /**
+       * Whether the first event of an unknown persistence id must have number 1. Events of a forgotten persistence id
+       * have been delivered long ago. They may be too old to be found.
+       */
+      private def allMustExist: Boolean = !start.usingOffset && !known.anyForgotten
+
       private def searchDelayed(positions: Map[PersistenceId, TagPosition], scannedFrom: UUID): Unit = {
         val delayed = known.notSeen(positions)
         if (delayed.nonEmpty && search.isEmpty) {
@@ -354,16 +391,21 @@ private[scylladb] final class EventsByTagStage(
             case _                  => Nil
           }
           val missing = delayed.toList.map { case (pid, position) =>
-            position.tagPidSequenceNr - known.get(pid).fold(0L)(_.tagPidSequenceNr)
+            known.get(pid) match {
+              case Some(last)           => position.tagPidSequenceNr - last.tagPidSequenceNr
+              case None if allMustExist => position.tagPidSequenceNr
+              // the events before this one may be before the offset of the query, or too old
+              case None => 1L
+            }
           }
           startSearch(missing.sum) {
             MissingEventsSearch.delayed(
               last = delayed,
               known = delayed.keys.flatMap(pid => known.get(pid).map(pid -> _)).toMap,
-              // Events of a forgotten persistence id have been delivered long ago. They may be too old to be found.
-              allMustExist = !start.usingOffset && !known.anyForgotten,
+              allMustExist,
               waiting,
               from,
+              to = endOfSearch(delayed.values.map(_.offset).reduce(TimeUuids.max)),
               query = fromOffset,
               settings.bucketSize,
               requiredDeadline = Deadline.now + settings.eventsByTagGapTimeout,
