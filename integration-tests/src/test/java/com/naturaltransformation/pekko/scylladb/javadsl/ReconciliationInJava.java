@@ -65,6 +65,8 @@ public final class ReconciliationInJava {
   }
 
   public void rebuildAllPersistenceIds() throws Exception {
-    equal(Done.getInstance(), await(reconciliation.rebuildAllPersistenceIds()));
+    // The path is for applications with several plugins.
+    Reconciliation ofPlugin = new Reconciliation(system, "pekko.persistence.scylladb");
+    equal(Done.getInstance(), await(ofPlugin.rebuildAllPersistenceIds()));
   }
 }

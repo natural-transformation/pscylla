@@ -52,6 +52,8 @@ public final class CleanupInJava {
   /** The settings of the actor system are used, which means that it is a dry run. */
   public void dryRun(String persistenceId) throws Exception {
     done(new Cleanup(system).deleteAll(persistenceId, true));
+    // The path is for applications with several plugins.
+    done(new Cleanup(system, "pekko.persistence.scylladb").deleteAll(persistenceId, true));
   }
 
   public Optional<SnapshotMetadata> deleteBeforeSnapshot(String persistenceId, int snapshotsToKeep)
