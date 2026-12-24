@@ -136,8 +136,8 @@ private[scylladb] final class TagTables(
       )
       .map(_ => Done)
 
-  // The whole cluster takes part in this, so it needs much longer than the driver waits for other statements. ScyllaDB
-  // gives up after 10 minutes by default (truncate_request_timeout_in_ms).
+  // The whole cluster takes part in this, so it needs much longer than the driver waits for other statements. Let ScyllaDB
+  // decide when to give up. That is after a minute by default (truncate_request_timeout_in_ms).
   private def truncate(statement: String): Future[Done] =
     session.prepare(statement).flatMap(ps => execute(ps.bind().setTimeout(Duration.ofMinutes(10))))
 
