@@ -25,7 +25,9 @@ import org.scalatest.wordspec.AnyWordSpec
 
 class KnownPositionsSpec extends AnyWordSpec with Matchers {
 
-  private def at(number: Long): TagPosition = TagPosition(number, Uuids.startOf(1700000000000L + number))
+  private val start = 1700000000000L
+
+  private def at(number: Long): TagPosition = TagPosition(number, Uuids.startOf(start + number))
 
   "Known positions" must {
 
@@ -47,19 +49,31 @@ class KnownPositionsSpec extends AnyWordSpec with Matchers {
         .updated("q", at(2), now = 1500)
         .updated(Map("r" -> at(2)), now = 2000)
 
-      def remaining(now: Long) = known.withoutOlderThan(1.second, now).entries.keySet
+      def remaining(now: Long) = known.withoutOlderThan(1.second, now, query = start + 10000).entries.keySet
       remaining(now = 2000) shouldBe Set("p", "q", "r")
       remaining(now = 2001) shouldBe Set("q", "r")
       remaining(now = 3000) shouldBe Set("r")
       remaining(now = 3001) shouldBe empty
     }
 
+    // A query that is behind can find these events again.
+    "not be forgotten when their events are not old for the query" in {
+      val known = KnownPositions(Map("p" -> at(1), "q" -> at(2)), now = 0)
+
+      def remaining(query: Long) = known.withoutOlderThan(1.second, now = 10000, query).entries.keySet
+      remaining(query = start + 2) shouldBe Set("p", "q")
+      remaining(query = start + 1002) shouldBe Set("q")
+      remaining(query = start + 1003) shouldBe empty
+    }
+
     "remember that some have been forgotten" in {
-      val known = KnownPositions(Map("p" -> at(1)), now = 1000)
-      known.withoutOlderThan(1.second, now = 2000).anyForgotten shouldBe false
-      val later = known.withoutOlderThan(1.second, now = 2001)
+      val known                                         = KnownPositions(Map("p" -> at(1)), now = 1000)
+      def cleanUp(positions: KnownPositions, now: Long) =
+        positions.withoutOlderThan(1.second, now, query = start + 10000)
+      cleanUp(known, now = 2000).anyForgotten shouldBe false
+      val later = cleanUp(known, now = 2001)
       later.anyForgotten shouldBe true
-      later.updated("p", at(2), now = 2001).withoutOlderThan(1.second, now = 2001).anyForgotten shouldBe true
+      cleanUp(later.updated("p", at(2), now = 2001), now = 2001).anyForgotten shouldBe true
     }
   }
 }

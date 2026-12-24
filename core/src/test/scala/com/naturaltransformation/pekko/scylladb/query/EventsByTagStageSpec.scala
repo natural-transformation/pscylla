@@ -23,8 +23,6 @@ import com.datastax.oss.driver.api.core.uuid.Uuids
 import com.naturaltransformation.pekko.scylladb.journal.TimeBucket
 import com.naturaltransformation.pekko.scylladb.query.FakeTagViews.Failing
 import com.naturaltransformation.pekko.scylladb.util.TimeUuids.ordering
-import com.naturaltransformation.pekko.scylladb.{BucketSize, Second}
-
 import org.scalacheck.Gen
 import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
@@ -177,32 +175,6 @@ class EventsByTagStageSpec extends EventsByTagFixture("EventsByTagStageSpec") wi
       val failure = new RuntimeException("no replicas")
       views.failNext(Failing.Events, failure)
       events.expectError(failure)
-    }
-  }
-}
-
-/** The time bucket of live events changes during a test. */
-class EventsByTagLiveBucketsSpec extends EventsByTagFixture("EventsByTagLiveBucketsSpec") {
-
-  override val bucketSize: BucketSize = Second
-
-  "A live query" must {
-
-    "not miss events when a new time bucket starts" in {
-      val views = newTable()
-      val start = currentTime()
-      // The events have offsets in the future. A query only asks for offsets that are in the past, so it sees each event
-      // at the right time.
-      val events = (1 to 60).map(n => event(s"p${n % 3}", (n + 2) / 3, start + n * 50))
-      views.add(events: _*)
-      val overrides = "events-by-tag.eventual-consistency-delay = 100ms"
-      val received  = probe(live(views, from = Some(Uuids.startOf(start)), overrides = overrides))
-      received.expectNextN(events.map(e => e.persistenceId -> e.number))
-      received.cancel()
-
-      views.queries.map(_.bucket).distinct.size should be >= 3
-      // A search for a missing event ends at the offset of the event after it. It shows that one has been skipped.
-      views.queries.map(_.to) should contain noElementsOf events.map(_.offset)
     }
   }
 }

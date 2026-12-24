@@ -132,7 +132,10 @@ private[scylladb] final class EventsByTagStage(
         case Poll | OneOffPoll | TagNotification(_) =>
           if (state == Idle) search.fold(query())(continueSearch)
           else announced = announced || timerKey.isInstanceOf[TagNotification]
-        case Cleanup   => settings.cleanUpPersistenceIds.foreach(age => known = known.withoutOlderThan(age, now()))
+        case Cleanup =>
+          settings.cleanUpPersistenceIds.foreach { age =>
+            known = known.withoutOlderThan(age, now(), query = Uuids.unixTimestamp(fromOffset))
+          }
         case BackTrack => backTrack()
         case other     => throw new IllegalStateException("Unexpected timerKey: " + other)
       }

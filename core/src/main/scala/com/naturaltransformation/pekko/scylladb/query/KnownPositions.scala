@@ -18,6 +18,8 @@ package com.naturaltransformation.pekko.scylladb.query
 
 import scala.concurrent.duration.FiniteDuration
 
+import com.datastax.oss.driver.api.core.uuid.Uuids
+
 import com.naturaltransformation.pekko.scylladb.PersistenceId
 
 /**
@@ -43,9 +45,16 @@ private[query] final case class KnownPositions(
   def notSeen(positions: Map[PersistenceId, TagPosition]): Map[PersistenceId, TagPosition] =
     positions.filter { case (pid, position) => get(pid).forall(_.tagPidSequenceNr < position.tagPidSequenceNr) }
 
-  /** Forgets persistence ids that had no event for a while, to not use more and more memory. */
-  def withoutOlderThan(age: FiniteDuration, now: Long): KnownPositions = {
-    val remaining = entries.filter { case (_, (_, seen)) => now - seen <= age.toMillis }
+  /**
+   * Forgets persistence ids that had no event for a while, to not use more and more memory.
+   *
+   * @param query where the query is (as unix timestamp). That is far behind when downstream has been busy for a long time.
+   *              A back track finds the events before it, so they would be delivered again if they were forgotten.
+   */
+  def withoutOlderThan(age: FiniteDuration, now: Long, query: Long): KnownPositions = {
+    val remaining = entries.filter { case (_, (position, seen)) =>
+      now - seen <= age.toMillis || query - Uuids.unixTimestamp(position.offset) <= age.toMillis
+    }
     copy(remaining, anyForgotten || remaining.size < entries.size)
   }
 }
