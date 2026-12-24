@@ -106,8 +106,9 @@ abstract class TagsEndToEnd(name: String, bucketSize: BucketSize)
    */
   private class Scenario(maxClockDifference: Int, maxOldEvents: Int) {
     private val db    = new UnreliableTables(statements, bucketSize, tag)
-    private val nodes = Vector(new Node(db, clockAhead = Random.nextInt(maxClockDifference + 1).toLong), new Node(db, 0L))
-    private val pids  = (1 to 4).map(n => s"p$n")
+    private val nodes =
+      Vector(new Node(db, clockAhead = Random.nextInt(maxClockDifference + 1).toLong), new Node(db, 0L))
+    private val pids = (1 to 4).map(n => s"p$n")
 
     if (maxOldEvents > 0) pids.foreach(db.persist(_, Random.nextInt(maxOldEvents), () => nodes.last.newOffset()))
 
@@ -122,20 +123,22 @@ abstract class TagsEndToEnd(name: String, bucketSize: BucketSize)
         pid,
         nodes(Random.nextInt(nodes.size)) -> system.actorOf(TestActors.blackholeProps)
       )
-      synchronized { waitingToRestart -= pid }
+      synchronized(waitingToRestart -= pid)
       val stopped = Promise[Unit]()
-      if (!db.reliable && Random.nextInt(3) == 0) pause(100).foreach(stopped.trySuccess)
+      // An actor that has stopped never stores another event. So this can't happen while it is just doing that.
+      def stop(): Unit = stopped.synchronized { stopped.trySuccess(()); () }
+      if (!db.reliable && Random.nextInt(3) == 0) pause(100).foreach(_ => stop())
 
       val work = (1 to writes).foldLeft(node.recover(pid, actor)) { (previous, _) =>
         for {
           _ <- previous
           _ <- pause(60)
-          _ <- if (stopped.isCompleted) Future.failed(WriteFailed) else node.persist(pid)
+          _ <- stopped.synchronized(if (stopped.isCompleted) Future.failed(WriteFailed) else node.persist(pid))
         } yield ()
       }
       for {
         _ <- Future.firstCompletedOf(List(work.recover { case _ => () }, stopped.future))
-        _  = stopped.trySuccess(())
+        _  = stop()
         _ <- if (!db.reliable && Random.nextInt(3) == 0) {
                synchronized { waitingToRestart = waitingToRestart.updated(pid, node -> actor) }
                Future.unit
@@ -179,8 +182,8 @@ abstract class TagsEndToEnd(name: String, bucketSize: BucketSize)
         _ <- Future.traverse(pids)(incarnation(_, writes = 2)(30.seconds))
         _ <- awaitDelivered(1.minute.fromNow)
         // Is something delivered twice?
-        _     <- pattern.after(1.second, system.scheduler)(Future.unit)
-        _      = stop.shutdown()
+        _      <- pattern.after(1.second, system.scheduler)(Future.unit)
+        _       = stop.shutdown()
         failed <- query.map(_ => Nil).recover { case e => List(s"The query has failed: $e") }
       } yield failed ++ pids.flatMap(pid => problemsOf(pid, delivered.collect { case (`pid`, nr) => nr }))
     }

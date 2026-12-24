@@ -100,7 +100,11 @@ class ToolsSpec extends AnyWordSpec with Matchers with ScalaFutures with Eventua
       result.isCompleted shouldBe false
       progress.success(FakeDb.pages(Nil))
       result.futureValue
-      truncated shouldBe List("TRUNCATE pekko.tag_scanning", "TRUNCATE pekko.tag_write_progress", "TRUNCATE pekko.tag_views")
+      truncated shouldBe List(
+        "TRUNCATE pekko.tag_scanning",
+        "TRUNCATE pekko.tag_write_progress",
+        "TRUNCATE pekko.tag_views"
+      )
     }
   }
 
@@ -141,7 +145,8 @@ class ToolsSpec extends AnyWordSpec with Matchers with ScalaFutures with Eventua
     "log how far it has reached when it fails" in {
       implicit val system: ActorSystem = newSystem()
       FakeConnections(system).answer = request =>
-        if (request.statements.head.values.headOption.contains("p-50")) Future.failed(new DriverTimeoutException("timeout"))
+        if (request.statements.head.values.headOption.contains("p-50"))
+          Future.failed(new DriverTimeoutException("timeout"))
         else Future.successful(FakeDb.pages(Nil))
       val config = ConfigFactory
         .parseString("dry-run = off")

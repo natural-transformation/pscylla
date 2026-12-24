@@ -23,7 +23,16 @@ import com.naturaltransformation.pekko.scylladb.journal.FakeTagStorage._
 import com.naturaltransformation.pekko.scylladb.journal.TagWriters._
 
 import org.apache.pekko.Done
-import org.apache.pekko.actor.{Actor, ActorIdentity, ActorRef, Identify, OneForOneStrategy, Props, SupervisorStrategy, Terminated}
+import org.apache.pekko.actor.{
+  Actor,
+  ActorIdentity,
+  ActorRef,
+  Identify,
+  OneForOneStrategy,
+  Props,
+  SupervisorStrategy,
+  Terminated
+}
 import org.apache.pekko.testkit.{TestActors, TestProbe}
 
 /** Tag writers and persistent actors that start, stop and restart in an unusual order. */

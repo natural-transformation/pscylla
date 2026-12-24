@@ -84,13 +84,13 @@ object PluginOnFakeConnectionsSpec {
       case event             => observer ! event
     }
     override def receiveCommand: Receive = {
-      case "persist"          => persist(Tagged("event", Set("tag")))(_ => observer ! "persisted")
-      case "snapshot"         => saveSnapshot("state")
-      case "delete events"    => deleteMessages(lastSequenceNr)
-      case "delete snapshot"  => deleteSnapshot(lastSequenceNr)
-      case "delete snapshots" => deleteSnapshots(SnapshotSelectionCriteria(maxTimestamp = 5))
+      case "persist"              => persist(Tagged("event", Set("tag")))(_ => observer ! "persisted")
+      case "snapshot"             => saveSnapshot("state")
+      case "delete events"        => deleteMessages(lastSequenceNr)
+      case "delete snapshot"      => deleteSnapshot(lastSequenceNr)
+      case "delete snapshots"     => deleteSnapshots(SnapshotSelectionCriteria(maxTimestamp = 5))
       case "delete all snapshots" => deleteSnapshots(SnapshotSelectionCriteria.Latest)
-      case answer             => observer ! answer.getClass.getSimpleName
+      case answer                 => observer ! answer.getClass.getSimpleName
     }
   }
 }
@@ -225,8 +225,8 @@ class PluginOnFakeConnectionsSpec extends AnyWordSpec with Matchers with Eventua
   "The journal" must {
     "stop after an unexpected error, to prevent any data corruption" in {
       implicit val system: ActorSystem = newSystem()
-      val observer = TestProbe()
-      val entity   = system.actorOf(Props(new Entity("p", observer.ref)))
+      val observer                     = TestProbe()
+      val entity                       = system.actorOf(Props(new Entity("p", observer.ref)))
       observer.expectMsg("recovered")
       val probe = TestProbe()
       system.actorSelection("/system/pekko.persistence.scylladb.journal").tell(Identify("journal"), probe.ref)
@@ -244,10 +244,10 @@ class PluginOnFakeConnectionsSpec extends AnyWordSpec with Matchers with Eventua
     "not flood the database when there are many partitions" in {
       implicit val system: ActorSystem = newSystem()
       import system.dispatcher
-      val settings   = PluginSettings(system)
-      val statements = new JournalStatements(settings)
+      val settings        = PluginSettings(system)
+      val statements      = new JournalStatements(settings)
       val (running, most) = (new AtomicInteger, new AtomicInteger)
-      val driver = new FakeCqlSession({ request =>
+      val driver          = new FakeCqlSession({ request =>
         if (request.statements.head.cql == statements.deleteMessages) {
           most.accumulateAndGet(running.incrementAndGet(), math.max(_, _))
           org.apache.pekko.pattern.after(5.millis, system.scheduler) {

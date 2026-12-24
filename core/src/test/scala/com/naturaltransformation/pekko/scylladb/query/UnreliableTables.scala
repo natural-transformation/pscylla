@@ -67,7 +67,7 @@ final class UnreliableTables(statements: JournalStatements, bucketSize: BucketSi
   def connect(clockAhead: Long): FakeCqlSession = new FakeCqlSession(answer(clockAhead))
 
   private def answer(clockAhead: Long)(request: FakeRequest): Future[AsyncResultSet] = {
-    val time   = (request.timestamp.getOrElse(System.currentTimeMillis() * 1000)) + clockAhead * 1000
+    val time = (request.timestamp.getOrElse(System.currentTimeMillis() * 1000)) + clockAhead * 1000
     // There is trouble during a fifth of the time.
     val failed = !reliable && System.nanoTime() / 100.millis.toNanos % 5 == 0 && Random.nextInt(4) == 0
     def run()  =

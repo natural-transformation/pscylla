@@ -76,9 +76,10 @@ object TerminationSpec {
   /** The class path of the tests. sbt loads them with a class loader of its own. */
   def classPath: String = {
     def urls(loader: ClassLoader): List[String] = loader match {
-      case null                          => Nil
-      case url: java.net.URLClassLoader  => url.getURLs.toList.map(u => new File(u.toURI).getPath) ::: urls(url.getParent)
-      case other                         => urls(other.getParent)
+      case null                         => Nil
+      case url: java.net.URLClassLoader =>
+        url.getURLs.toList.map(u => new File(u.toURI).getPath) ::: urls(url.getParent)
+      case other => urls(other.getParent)
     }
     (urls(getClass.getClassLoader) ::: System.getProperty("java.class.path").split(File.pathSeparator).toList).distinct
       .mkString(File.pathSeparator)
@@ -126,18 +127,18 @@ class TerminationSpec extends AnyWordSpec with Matchers with Eventually {
 
   "The JVM of an application" must {
     "exit after the actor system" in {
-        val java    = List(System.getProperty("java.home"), "bin", "java").mkString(File.separator)
-        val process = new ProcessBuilder(
-          java,
-          "-Xmx256m",
-          "-cp",
-          classPath,
-          "com.naturaltransformation.pekko.scylladb.session.ApplicationWithoutDatabase"
-        ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.INHERIT).start()
-        try {
-          process.waitFor(75, TimeUnit.SECONDS) shouldBe true
-          process.exitValue() shouldBe 0
-        } finally process.destroyForcibly()
+      val java    = List(System.getProperty("java.home"), "bin", "java").mkString(File.separator)
+      val process = new ProcessBuilder(
+        java,
+        "-Xmx256m",
+        "-cp",
+        classPath,
+        "com.naturaltransformation.pekko.scylladb.session.ApplicationWithoutDatabase"
+      ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.INHERIT).start()
+      try {
+        process.waitFor(75, TimeUnit.SECONDS) shouldBe true
+        process.exitValue() shouldBe 0
+      } finally process.destroyForcibly()
     }
   }
 }
