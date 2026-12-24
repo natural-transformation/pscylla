@@ -11,42 +11,54 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.{ExecutionContext, Future, Promise}
 
 import com.naturaltransformation.pekko.scylladb.FutureUnit
 
 /**
  * INTERNAL API: runs the deletes of a persistence id one after the other. Those of different ones run concurrently.
  *
+ * Deletes that wait for the running one are merged, because the one with the highest sequence number includes the
+ * others. So a persistent actor can't keep the database busy with more than one delete, and none has to be refused.
+ * That is important, because the circuit breaker of the journal counts refused deletes as failures. When it opens, no
+ * persistent actor can write any more.
+ *
  * Not thread safe. The journal actor must be the only one to call it.
  *
- * @param maxWaiting how many deletes of a persistence id may wait for the running one
+ * @param tellFinished called when a delete ends, from any thread. The journal must then call `finished`.
  */
-private[scylladb] final class DeleteQueue(maxWaiting: Int, delete: (String, Long) => Future[Unit])(implicit
+private[scylladb] final class DeleteQueue(delete: (String, Long) => Future[Unit], tellFinished: String => Unit)(implicit
   ec: ExecutionContext
 ) {
 
-  /** The last delete of a persistence id, and how many of its deletes have not finished. */
-  private case class Pending(last: Future[Unit], count: Int)
+  /** All deletes that wait for the running one. */
+  private case class Waiting(toSequenceNr: Long, result: Promise[Unit])
 
-  private var pending = Map.empty[String, Pending]
+  /** The persistence ids with a running delete, and what to do after that. */
+  private var running = Map.empty[String, Option[Waiting]]
 
-  /** Call `finished` when the returned `Future` is completed, unless the delete was refused. */
-  def enqueue(persistenceId: String, toSequenceNr: Long): Either[Throwable, Future[Unit]] = {
-    val Pending(previous, count) = pending.getOrElse(persistenceId, Pending(FutureUnit, 0))
-    if (count > maxWaiting)
-      Left(new RuntimeException(s"Over $maxWaiting outstanding deletes for persistenceId $persistenceId"))
-    else {
-      // Also continue after a failure. The next delete may very well succeed.
-      val result = previous.recover { case _ => () }.flatMap(_ => delete(persistenceId, toSequenceNr))
-      pending = pending.updated(persistenceId, Pending(result, count + 1))
-      Right(result)
+  def enqueue(persistenceId: String, toSequenceNr: Long): Future[Unit] =
+    running.get(persistenceId) match {
+      case None          => start(persistenceId, toSequenceNr)
+      case Some(waiting) =>
+        val merged = waiting.fold(Waiting(toSequenceNr, Promise[Unit]())) { others =>
+          others.copy(toSequenceNr = math.max(toSequenceNr, others.toSequenceNr))
+        }
+        running = running.updated(persistenceId, Some(merged))
+        merged.result.future
     }
-  }
 
+  /** Starts the next delete, also when the last one has failed. The next one may very well succeed. */
   def finished(persistenceId: String): Unit =
-    pending = pending.updatedWith(persistenceId) {
-      case Some(Pending(last, count)) if count > 1 => Some(Pending(last, count - 1))
-      case _                                       => None
+    running.get(persistenceId).flatten match {
+      case Some(Waiting(toSequenceNr, result)) => result.completeWith(start(persistenceId, toSequenceNr))
+      case None                                => running -= persistenceId
     }
+
+  private def start(persistenceId: String, toSequenceNr: Long): Future[Unit] = {
+    running = running.updated(persistenceId, None)
+    val result = FutureUnit.flatMap(_ => delete(persistenceId, toSequenceNr))
+    result.onComplete(_ => tellFinished(persistenceId))
+    result
+  }
 }

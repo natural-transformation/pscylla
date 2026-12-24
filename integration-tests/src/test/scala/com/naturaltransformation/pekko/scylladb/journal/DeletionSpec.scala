@@ -20,6 +20,7 @@ import com.naturaltransformation.pekko.scylladb.TestEntity.State
 
 import org.apache.pekko.actor.ActorRef
 import org.apache.pekko.persistence.{DeleteMessagesFailure, DeleteMessagesSuccess}
+import org.apache.pekko.testkit.TestProbe
 
 /** Base class of the suites about deleting events. */
 abstract class Deletion(overrides: String) extends JournalSuite(overrides) {
@@ -48,7 +49,6 @@ abstract class Deletion(overrides: String) extends JournalSuite(overrides) {
 class DeletionSpec extends Deletion("""
       pekko.persistence.scylladb.journal {
         target-partition-size = 3
-        max-concurrent-deletes = 100
       }
     """) {
 
@@ -174,7 +174,6 @@ class DeletionSpec extends Deletion("""
 
 class ConcurrentDeletesSpec extends Deletion(JournalSuite.withoutTags + """
       pekko.persistence.scylladb.journal {
-        max-concurrent-deletes = 2
         # A delete works on every partition. With many of them it takes long enough to send the next deletes.
         target-partition-size = 1
       }
@@ -182,34 +181,22 @@ class ConcurrentDeletesSpec extends Deletion(JournalSuite.withoutTags + """
 
   "Deleting events of a persistence id many times at once" must {
 
-    "be possible up to max-concurrent-deletes, which doesn't count the one that is running" in {
+    // Pekko Persistence Cassandra refuses deletes when too many are waiting. The circuit breaker of the journal counts
+    // those as failures. After ten of them all persistent actors have to wait.
+    "work, and not disturb other persistent actors" in {
       val pids     = List.fill(5)(newPid())
-      val entities = pids.map(withEvents(_, 3))
-      // Every persistence id has a limit of its own.
-      for { entity <- entities; to <- 1 to 3 } entity ! TestEntity.DeleteTo(to.toLong)
-      all(receiveN(15)) shouldBe a[DeleteMessagesSuccess]
+      val entities = pids.map(withEvents(_, 300))
+      val answers  = TestProbe()
+      for { entity <- entities; to <- 1 to 100 } entity.tell(TestEntity.DeleteTo(to.toLong), answers.ref)
+      persist(start(newPid()), events(1 to 20): _*)
+      answers.receiveN(500) should contain theSameElementsAs
+        List.fill(5)((1 to 100).map(to => DeleteMessagesSuccess(to.toLong))).flatten
+
       entities.foreach(stop)
-    }
-
-    "fail when there are more, but not forever" in {
-      val pid    = newPid()
-      val entity = start(pid)
-      persistAsync(entity, events(1 to 300))
-      // Not more than 10 may fail in a row. Then the circuit breaker of the journal opens, and everything fails.
-      (1 to 10).foreach(_ => entity ! TestEntity.DeleteTo(299))
-      val (deleted, failed) = receiveN(10).partition(_ == DeleteMessagesSuccess(299))
-      deleted.size should be >= 3
-      failed should not be empty
-      all(failed) should matchPattern {
-        case DeleteMessagesFailure(e: RuntimeException, 299)
-            if e.getMessage == s"Over 2 outstanding deletes for persistenceId $pid" =>
+      pids.foreach { pid =>
+        deletedTo(pid) shouldBe Some(100)
+        sequenceNrs(pid) shouldBe (101 to 300)
       }
-
-      // The failures did no harm. The actor is still there, and can delete again.
-      deleteTo(entity, 300)
-      persist(entity, event(301))
-      stop(entity)
-      recover(pid) shouldBe State(List(event(301)), replayed = 1, lastSequenceNr = 301)
     }
   }
 }

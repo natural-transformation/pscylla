@@ -39,8 +39,6 @@ private[scylladb] final class JournalSettings(config: Config) extends NoSerializ
   val maxMessageBatchSize: Int = journalConfig.getInt("max-message-batch-size")
   require(maxMessageBatchSize > 0, s"max-message-batch-size must be greater than 0, but was $maxMessageBatchSize")
 
-  val maxConcurrentDeletes: Int = journalConfig.getInt("max-concurrent-deletes")
-
   val supportDeletes: Boolean = journalConfig.getBoolean("support-deletes")
 
   val supportAllPersistenceIds: Boolean = journalConfig.getBoolean("support-all-persistence-ids")

@@ -66,7 +66,6 @@ class PluginSettingsSpec
       // Existing tables of Pekko Persistence Cassandra have this partition size.
       targetPartitionSize shouldBe 500000
       maxMessageBatchSize shouldBe 100
-      maxConcurrentDeletes shouldBe 10
       supportDeletes shouldBe true
       supportAllPersistenceIds shouldBe true
       coordinatedShutdownOnError shouldBe false
@@ -116,7 +115,7 @@ class PluginSettingsSpec
         journal {
           keyspace-autocreate = on, tables-autocreate = on
           table = t1, metadata-table = t2, all-persistence-ids-table = t3
-          target-partition-size = 1, max-message-batch-size = 2, max-concurrent-deletes = 3
+          target-partition-size = 1, max-message-batch-size = 2
           support-deletes = off, support-all-persistence-ids = off
         }
         query {
@@ -129,11 +128,7 @@ class PluginSettingsSpec
       val journal = settings.journalSettings
       List(journal.readProfile, journal.writeProfile) shouldBe List("r1", "w1")
       List(journal.table, journal.metadataTable, journal.allPersistenceIdsTable) shouldBe List("t1", "t2", "t3")
-      List(journal.targetPartitionSize, journal.maxMessageBatchSize, journal.maxConcurrentDeletes) shouldBe List(
-        1,
-        2,
-        3
-      )
+      List(journal.targetPartitionSize, journal.maxMessageBatchSize) shouldBe List(1, 2)
       List(journal.supportDeletes, journal.supportAllPersistenceIds) shouldBe List(false, false)
       List(journal.keyspace.autoCreate, journal.tablesAutoCreate, journal.coordinatedShutdownOnError) shouldBe
         List(true, true, true)

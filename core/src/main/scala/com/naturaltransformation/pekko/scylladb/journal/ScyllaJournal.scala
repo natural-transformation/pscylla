@@ -87,7 +87,8 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
   // when the persistent actor is restarted.
   private var writesInProgress = Map.empty[String, Future[Done]]
 
-  private val deletes = new DeleteQueue(journalSettings.maxConcurrentDeletes, deletion.deleteTo)
+  private val deletes =
+    new DeleteQueue(deletion.deleteTo, persistenceId => self ! DeleteFinished(persistenceId))
 
   // For TagWriters/TagWriter children
   override def supervisorStrategy: SupervisorStrategy = OneForOneStrategy() { case e: Exception =>
@@ -180,12 +181,5 @@ private[scylladb] final class ScyllaJournal(cfg: Config, cfgPath: String)
   }
 
   override def asyncDeleteMessagesTo(persistenceId: String, toSequenceNr: Long): Future[Unit] =
-    deletes.enqueue(persistenceId, toSequenceNr) match {
-      case Right(result) =>
-        result.onComplete(_ => self ! DeleteFinished(persistenceId))
-        result
-      case Left(refused) =>
-        log.error("[{}] Failing delete to [{}]: {}", persistenceId, toSequenceNr, refused.getMessage)
-        Future.failed(refused)
-    }
+    deletes.enqueue(persistenceId, toSequenceNr)
 }
