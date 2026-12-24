@@ -13,7 +13,7 @@ package com.naturaltransformation.pekko.scylladb.query
 
 import java.util.UUID
 
-import scala.concurrent.duration.Deadline
+import scala.concurrent.duration.{Deadline, FiniteDuration}
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
@@ -91,8 +91,18 @@ private[scylladb] final case class MissingEventsSearch(
   /** The deadline that decides about the outcome. */
   def deadline: Deadline = if (required.isEmpty) optionalDeadline else requiredDeadline
 
-  /** The events to deliver, in the order of their offsets. */
-  def result: List[TagViewRow] = found.sortBy(event => (event.offset, event.tagPidSequenceNr))(deliveryOrder)
+  /**
+   * The events to deliver, in the order of their offsets. But those of one persistence id are always in the order of
+   * their numbers. That is a different order when the clocks of two nodes were not the same.
+   */
+  def result: List[TagViewRow] = {
+    val byNumber = found.groupBy(_.persistenceId).map { case (pid, events) =>
+      pid -> events.sortBy(_.tagPidSequenceNr).iterator
+    }
+    found
+      .sortBy(event => (event.offset, event.tagPidSequenceNr))(deliveryOrder)
+      .map(event => byNumber(event.persistenceId).next())
+  }
 
   private def firstBucket: TimeBucket = TimeBucket(to, bucket.bucketSize)
 
@@ -141,6 +151,25 @@ private[scylladb] object MissingEventsSearch {
       deadline,
       deadline
     )
+  }
+
+  /**
+   * Searches for the events between the last one that the query has seen and `event`.
+   *
+   * @param tolerance how different the clocks of nodes can be. When the persistence id has moved to a node whose clock
+   *                  is behind, missing events can have lower offsets than `last`, or higher offsets than `event`.
+   */
+  def between(
+    last: TagPosition,
+    event: TagViewRow,
+    tolerance: FiniteDuration,
+    bucketSize: BucketSize,
+    deadline: Deadline
+  ): MissingEventsSearch = {
+    val from        = Uuids.startOf(Uuids.unixTimestamp(last.offset) - tolerance.toMillis)
+    val endOfBucket = TimeBucket(event.offset, bucketSize).next().key - 1
+    val to          = Uuids.endOf(math.min(Uuids.unixTimestamp(event.offset) + tolerance.toMillis, endOfBucket))
+    before(event, last.tagPidSequenceNr + 1, mustExist = true, from, bucketSize, deadline).copy(to = to)
   }
 
   /**

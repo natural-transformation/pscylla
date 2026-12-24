@@ -160,6 +160,17 @@ class DelayedEventsByTagSpec
       }
     }
 
+    "keep the order of the numbers when an event has a lower offset than the event before it" in {
+      // The same, but all events are there from the start. So the query finds the third event before the second one.
+      val (pid, tag) = (newPid(), newTag())
+      val events     = eventsAt(tag, recently)((pid, 1, 0), (pid, 2, 1000), (pid, 3, 900), (pid, 4, 2000))
+      write(tag, events: _*)
+
+      withProbe(queries.eventsByTag(tag, NoOffset).map(_.event)) { probe =>
+        probe.request(10).expectNextN(events.map(text)).expectNoMessage(200.millis)
+      }
+    }
+
     "only search when downstream wants more events, and still deliver all of them" in {
       val (pid, tag) = (newPid(), newTag())
       val events     = eventsAt(tag, recently)((pid, 1, 0), (pid, 2, 100), (pid, 3, 200), (pid, 4, 300))
