@@ -16,6 +16,7 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
+import scala.concurrent.Promise
 import scala.util.control.NoStackTrace
 
 import com.naturaltransformation.pekko.scylladb.{Hour, PropertyChecks, Tag}
@@ -63,6 +64,7 @@ class TagRecoverySpec extends TagRecoveryFixture("TagRecoverySpec") with Propert
 
     "not fail because of the progress when it doesn't save its position" in {
       val db = new FakeTagTables(statements, Seq.fill(11)(red))
+      db.progress = Map("red" -> (4L, 4L))
       db.failing = { case statement if statement.cql == statements.insertTagProgress => DatabaseFailure }
       val node = new Node(db.driver)
       node.recover(10).futureValue shouldBe Done
@@ -73,7 +75,7 @@ class TagRecoverySpec extends TagRecoveryFixture("TagRecoverySpec") with Propert
       val next = new Node(db.driver)
       next.recover(11).futureValue shouldBe Done
       next.write(12, red)
-      db.tagViews shouldBe numbered(1L to 12L)
+      db.tagViews shouldBe numbered(5L to 12L, first = 5)
     }
 
     // Each time bucket needs a write of its own, and other persistent actors with the same tag wait for all of them.
@@ -131,12 +133,18 @@ class TagRecoverySpec extends TagRecoveryFixture("TagRecoverySpec") with Propert
   "The progress of a tag" must {
     // Without it the next recovery uses the number again, if the event has been deleted by then.
     "be saved later when that fails at first" in {
-      val db = new FakeTagTables(statements, Nil)
-      db.failing = { case statement if statement.cql == statements.insertTagProgress => DatabaseFailure }
+      val db     = new FakeTagTables(statements, Nil)
+      val failed = Promise[Unit]()
+      db.failing = {
+        case statement if statement.cql == statements.insertTagProgress =>
+          failed.trySuccess(())
+          DatabaseFailure
+      }
       val node = new Node(db.driver)
       node.recover(0).futureValue shouldBe Done
       node.write(1, red)
       db.tagViews shouldBe Map(("red", 1L) -> Set(1L))
+      failed.future.futureValue
       db.progress shouldBe empty
 
       db.failing = PartialFunction.empty

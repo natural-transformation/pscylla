@@ -18,6 +18,7 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import com.datastax.oss.driver.api.core.context.DriverContext
 import com.datastax.oss.driver.api.core.time.TimestampGenerator
+import com.datastax.oss.driver.api.core.uuid.Uuids
 
 import com.naturaltransformation.pekko.scylladb.TestEntity.State
 import com.naturaltransformation.pekko.scylladb.{ScyllaSpec, StoredRows, TagFixtures, TestEntity}
@@ -83,8 +84,12 @@ class ClockDifferenceSpec
       ClockAhead.now()
     )
 
-  private def progressWrittenAhead(pid: String, tag: String): Unit = {
-    val last = tagViewRows(tag, pid).last
+  private def progressWrittenAhead(pid: String, tag: String): Unit =
+    writeProgress(pid, tag, tagViewRows(tag, pid).last.sequenceNr, ClockAhead.now())
+
+  /** Saves that everything has been written up to this event. */
+  private def writeProgress(pid: String, tag: String, sequenceNr: Long, timestamp: Long): Unit = {
+    val last = tagViewRows(tag, pid).find(_.sequenceNr == sequenceNr).get
     cql(
       s"""INSERT INTO $keyspace.tag_write_progress (persistence_id, tag, sequence_nr, tag_pid_sequence_nr, offset)
          |VALUES (?, ?, ?, ?, ?) USING TIMESTAMP ?""".stripMargin,
@@ -93,9 +98,17 @@ class ClockDifferenceSpec
       last.sequenceNr,
       last.tagPidSequenceNr,
       last.offset,
-      ClockAhead.now()
+      timestamp
     )
   }
+
+  /** The timestamp of the progress, in microseconds. */
+  private def progressTime(pid: String, tag: String): Long =
+    cql(
+      s"SELECT WRITETIME(sequence_nr) AS written FROM $keyspace.tag_write_progress WHERE persistence_id = ? AND tag = ?",
+      pid,
+      tag
+    ).head.getLong("written")
 
   "A persistent actor that moves to a node with a clock that is behind" must {
 
@@ -157,6 +170,28 @@ class ClockDifferenceSpec
       stop(third)
       tagNumbers(tag, pid) shouldBe numbered(1L to 12L)
       currentEventsOfTag(tag) shouldBe (1 to 12).map(nr => s"e-$nr")
+    }
+
+    "keep its progress within a tag when a write of the first node arrives late" in withNodeAhead { ahead =>
+      val (pid, tag) = (newPid(), newTag())
+      val first      = start(pid, in = ahead)
+      persist(first, tagged(1, 3, tag): _*)
+      stop(first)
+      awaitTagProgress(pid, tag, 3)
+      // All nodes use the time of the event, and none of them its own clock.
+      val time = progressTime(pid, tag)
+      time / 1000 shouldBe Uuids.unixTimestamp(tagViewRows(tag, pid).last.offset)
+
+      val second = start(pid)
+      persist(second, tagged(4, 5, tag): _*)
+      stop(second)
+      awaitTagProgress(pid, tag, 5)
+      writeProgress(pid, tag, sequenceNr = 3, time)
+
+      awaitTagProgress(pid, tag, 5)
+      progressTime(pid, tag) should be > time
+      persist(start(pid), tagged(6, 6, tag): _*)
+      tagNumbers(tag, pid) shouldBe numbered(1L to 6L)
     }
   }
 }

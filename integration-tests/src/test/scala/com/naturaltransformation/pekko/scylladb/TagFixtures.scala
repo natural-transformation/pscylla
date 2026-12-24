@@ -150,7 +150,7 @@ trait TagFixtures { this: ScyllaSpec =>
 
   /** Stores several events of the same time bucket at once. A query sees all of them or none. */
   def writeTagViews(tag: String, numbered: (Serialized, Long)*): Unit =
-    tagTables.writeEvents(tag, numbered).futureValue
+    tagTables.writeEvents(tag, numbered.map { case (event, number) => NumberedEvent(event, number) }).futureValue
 
   // ---- what is stored ----
 
@@ -190,7 +190,9 @@ trait TagFixtures { this: ScyllaSpec =>
     }
     kept.lastOption match {
       case Some(last) =>
-        val progress = TagProgress(pid, last.sequenceNr, last.tagPidSequenceNr)
+        // The highest timestamp wins, and this is not the last progress.
+        val now      = (System.currentTimeMillis() + 1) * 1000
+        val progress = TagProgress(pid, last.sequenceNr, last.tagPidSequenceNr, written = now)
         tagTables.writeProgress(tag, progress, last.offset).futureValue
       case None => loseTagProgress(tag, pid)
     }

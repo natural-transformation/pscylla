@@ -65,6 +65,13 @@ private[scylladb] object TagRecovery {
   private final class ActorStoppedException(persistenceId: PersistenceId)
       extends RuntimeException(s"Persistent actor [$persistenceId] stopped during recovery")
       with NoStackTrace
+
+  /** Without its progress the next events would get numbers that have been used. */
+  private final class HiddenProgressException(persistenceId: PersistenceId, tags: Set[Tag])
+      extends RuntimeException(
+        s"The progress of [$persistenceId] has been saved for the tags [${tags.mkString(", ")}], but it can't be read. Has " +
+          "it been deleted with a timestamp in the future?"
+      )
 }
 
 /**
@@ -96,6 +103,9 @@ private[scylladb] final class TagRecovery(
   // Every time bucket needs a write of its own. Other persistent actors that use the same tag have to wait for them, but
   // they stop after `tag-write-timeout`. So don't let a tag writer have more than this many of them at the same time.
   private val timeBucketsAtATime = 10
+
+  // Every attempt doubles the time, in milliseconds. So this is enough for clocks that differ by 17 minutes.
+  private val maxAttemptsToShow = 20
 
   // The last recovery of each persistence id, until it has ended.
   private val running = new ConcurrentHashMap[PersistenceId, Future[Done]]
@@ -154,12 +164,16 @@ private[scylladb] final class TagRecovery(
   /** Lets the tag writers continue where the last event in the database ended. */
   private def resetTagWriters(persistenceId: PersistenceId, highest: SequenceNr): Future[Map[Tag, TagProgress]] =
     for {
-      saved <- tables.readProgress(persistenceId)
+      progress <- readProgress(persistenceId, highest)
+      _        <- setTagProgress(persistenceId, progress)
+    } yield progress
+
+  private def readProgress(persistenceId: PersistenceId, highest: SequenceNr): Future[Map[Tag, TagProgress]] =
+    tables.readProgress(persistenceId).map { saved =>
       // When ScyllaDB has lost the last events, but not the progress, the persistent actor uses their sequence numbers
       // again. The tag writers must accept these. The numbers within the tag go on, so that queries don't drop them.
-      progress = saved.map { case (tag, last) => tag -> last.copy(sequenceNr = last.sequenceNr.min(highest)) }
-      _       <- setTagProgress(persistenceId, progress)
-    } yield progress
+      saved.map { case (tag, last) => tag -> last.copy(sequenceNr = last.sequenceNr.min(highest)) }
+    }
 
   private def setTagProgress(persistenceId: PersistenceId, progress: Map[Tag, TagProgress]): Future[Done] =
     (tagWriters ? SetTagProgress(persistenceId, progress)).map(_ => Done)
@@ -186,17 +200,55 @@ private[scylladb] final class TagRecovery(
         .grouped(eventsAtATime)
         .mapAsync(1) { group =>
           val missing = group.flatMap(withMissingTags(progress, _))
-          if (group.size < eventsAtATime) write(persistenceId, missing, checkActor)
-          else
-            for {
-              // The next recovery doesn't look at these events again. It must know from the progress how many there are,
-              // otherwise new events get the same numbers.
-              _ <- write(persistenceId, missing, checkActor, awaitProgress = true)
-              // Save how far we are, so that the next recovery can go on from here if this one takes too long.
-              _ <- tables.writeScanning(persistenceId, group.last.sequenceNr)
-            } yield Done
+          val newTags = missing.flatMap(_.tags).toSet -- progress.keySet
+          val isLast  = group.size < eventsAtATime
+          for {
+            // The next recovery doesn't look at these events again. It must know from the progress how many there are,
+            // otherwise new events get the same numbers.
+            _ <- write(persistenceId, missing, checkActor, awaitProgress = !isLast || newTags.nonEmpty)
+            _ <- if (newTags.isEmpty) FutureDone else showProgress(persistenceId, newTags, missing, highest = to)
+            // Save how far we are, so that the next recovery can go on from here if this one takes too long.
+            _ <- if (isLast) FutureDone else tables.writeScanning(persistenceId, group.last.sequenceNr)
+          } yield Done
         }
         .runWith(Sink.ignore)
+    }
+
+  /**
+   * Makes sure that the next recovery finds the progress of tags that had none before.
+   *
+   * It is hidden when somebody has deleted the progress of the tag, to have all events written again for example. Because
+   * then ScyllaDB ignores everything with an earlier timestamp, and progress has the timestamp of its event. In that case
+   * this saves it again with the current time.
+   *
+   * @param events what has just been written. The first events with these tags are among them.
+   */
+  private def showProgress(
+    persistenceId: PersistenceId,
+    newTags: Set[Tag],
+    events: Seq[Serialized],
+    highest: SequenceNr,
+    attempt: Int = 0
+  ): Future[Done] =
+    readProgress(persistenceId, highest).flatMap { saved =>
+      val hidden = newTags -- saved.keySet
+      if (hidden.isEmpty) {
+        // The next events must get later timestamps than this.
+        if (attempt == 0) FutureDone else setTagProgress(persistenceId, saved)
+      } else if (attempt > maxAttemptsToShow)
+        Future.failed(new TagRecovery.HiddenProgressException(persistenceId, hidden))
+      else {
+        // The clock of the node that has deleted the progress can be ahead. So try a later time after each attempt.
+        val ahead   = if (attempt == 0) 0L else 1L << attempt
+        val written = (System.currentTimeMillis() + ahead) * 1000
+        Future
+          .traverse(hidden.toList) { tag =>
+            val tagged   = events.filter(_.tags.contains(tag))
+            val progress = TagProgress(persistenceId, tagged.last.sequenceNr, tagged.size.toLong, written)
+            tables.writeProgress(tag, progress, tagged.last.timeUuid)
+          }
+          .flatMap(_ => showProgress(persistenceId, newTags, events, highest, attempt + 1))
+      }
     }
 
   /** The event with only those tags that it has not been written for. None if there are no such tags. */

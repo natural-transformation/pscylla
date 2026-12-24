@@ -95,11 +95,11 @@ class BufferPropertySpec extends AnyWordSpec with Matchers with PropertyChecks w
     }
 
     private def add(pid: PersistenceId, gaps: List[Int]): Writer = {
-      val events = gaps.scanLeft(clocks(pid)) { case ((number, time), gap) => (number + 1, time + gap) }.tail
-      val sender = senders.head
-      val write  =
-        AwaitingWrite(events.map { case (number, time) => eventAt(time, pid, number, Second) -> number }, Some(sender))
-      val added = copy(
+      val events   = gaps.scanLeft(clocks(pid)) { case ((number, time), gap) => (number + 1, time + gap) }.tail
+      val sender   = senders.head
+      val numbered = events.map { case (number, time) => NumberedEvent(eventAt(time, pid, number, Second), number) }
+      val write    = AwaitingWrite(numbered, Some(sender))
+      val added    = copy(
         clocks = clocks.updated(pid, events.last),
         unwritten = unwritten ++ numbersOf(Vector(write)),
         senders = senders.tail,
@@ -139,7 +139,7 @@ class BufferPropertySpec extends AnyWordSpec with Matchers with PropertyChecks w
       inOrder(held)
       withClue("size of the next batch: ")(numbersOf(buffer.nextBatch).size should be <= buffer.batchSize)
       withClue("time buckets of the next batch: ")(
-        buffer.nextBatch.flatMap(_.events).map(_._1.timeBucket).distinct.size should be <= 1
+        buffer.nextBatch.flatMap(_.events).map(_.event.timeBucket).distinct.size should be <= 1
       )
       if (batch.isEmpty && buffer.pending.nonEmpty) buffer.nextBatch should not be empty
     }
@@ -157,7 +157,7 @@ class BufferPropertySpec extends AnyWordSpec with Matchers with PropertyChecks w
   }
 
   private def numbersOf(writes: Vector[AwaitingWrite]): Vector[Numbered] =
-    writes.flatMap(write => write.events.map { case (_, number) => write.persistenceId -> number })
+    writes.flatMap(write => write.events.map(write.persistenceId -> _.number))
 
   private def inOrder(events: Vector[Numbered]): Unit =
     events.groupMap(_._1)(_._2).foreach { case (pid, numbers) =>

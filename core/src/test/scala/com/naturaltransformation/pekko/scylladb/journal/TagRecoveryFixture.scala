@@ -16,9 +16,12 @@
 
 package com.naturaltransformation.pekko.scylladb.journal
 
+import java.util.UUID
+
 import scala.concurrent.duration._
 import scala.concurrent.{Future, Promise}
 
+import com.datastax.oss.driver.api.core.uuid.Uuids
 import com.typesafe.config.ConfigFactory
 
 import com.naturaltransformation.pekko.scylladb.journal.TagWriters.WriteEvents
@@ -66,10 +69,17 @@ abstract class TagRecoveryFixture(name: String)
     private val tagWriters    = system.actorOf(TagWriters.props(settings.eventsByTagSettings.tagWriterSettings, tables))
     private val recovery      = new TagRecovery(system, tables, events, serialization, tagWriters)
 
+    def deleteProgress(tag: Tag): Unit = tables.deleteProgress(tag, "p").futureValue
+
+    def rebuild(): Future[Done] = recovery.rebuild("p")
+
     def recover(highest: Long, actor: ActorRef = newActor()): Future[Done] = recovery.recover("p", actor, highest)
 
-    def write(sequenceNr: Long, tags: Set[Tag]): Unit =
-      (tagWriters ? WriteEvents(List(FakeTagStorage.event("p", sequenceNr, tags = tags)))).futureValue shouldBe Done
+    /** @param offset the time of the event, on the clock of this node */
+    def write(sequenceNr: Long, tags: Set[Tag], offset: UUID = Uuids.timeBased()): Unit = {
+      val event = FakeTagStorage.event("p", sequenceNr, tags = tags, offset = offset)
+      (tagWriters ? WriteEvents(List(event))).futureValue shouldBe Done
+    }
 
     /** Waits until the tag writers have handled everything that they have been told, also that an actor has stopped. */
     def awaitHandled(): Unit = (tagWriters ? Identify(None)).futureValue

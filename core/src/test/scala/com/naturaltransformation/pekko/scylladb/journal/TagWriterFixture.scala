@@ -1,17 +1,16 @@
 /*
- * Copyright 2026 Natural Transformation BV
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * license agreements; and to You under the Apache License, version 2.0:
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
+ *   https://www.apache.org/licenses/LICENSE-2.0
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * This file was part of the Apache Pekko project, which was derived from Akka.
+ * It has been changed for ScyllaDB by the pekko-scylladb project, which is
+ * not affiliated with the Apache Software Foundation.
+ */
+
+/*
+ * Copyright (C) 2016-2020 Lightbend Inc. <https://www.lightbend.com>
  */
 
 package com.naturaltransformation.pekko.scylladb.journal
@@ -93,7 +92,8 @@ abstract class TagWriterFixture
     val writer: ActorRef             = system.actorOf(TagWriter.props(settings, storage, tag, parent.ref))
 
     /** Expects a batch with these events. The numbers are those within the tag. */
-    def expectWrite(events: (Serialized, Long)*): Unit = tables.expectMsg(EventsWrite.of(tag, events))
+    def expectWrite(events: (Serialized, Long)*): Unit =
+      tables.expectMsg(EventsWrite.of(tag, events.map { case (event, number) => NumberedEvent(event, number) }))
 
     def expectProgress(last: Serialized, number: Long): Unit =
       tables.expectMsg(ProgressWrite(tag, TagProgress(last.persistenceId, last.sequenceNr, number), last.timeUuid))

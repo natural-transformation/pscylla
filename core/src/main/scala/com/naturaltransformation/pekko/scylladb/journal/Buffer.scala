@@ -17,8 +17,8 @@ package com.naturaltransformation.pekko.scylladb.journal
 
 import java.util.UUID
 
+import com.naturaltransformation.pekko.scylladb.PersistenceId
 import com.naturaltransformation.pekko.scylladb.util.TimeUuids
-import com.naturaltransformation.pekko.scylladb.{PersistenceId, TagPidSequenceNr}
 
 import org.apache.pekko.actor.ActorRef
 
@@ -31,13 +31,13 @@ import org.apache.pekko.actor.ActorRef
  * @param awaitProgress whether to tell that only when the progress has been saved too
  */
 private[scylladb] final case class AwaitingWrite(
-  events: Seq[(Serialized, TagPidSequenceNr)],
+  events: Seq[NumberedEvent],
   ack: Option[ActorRef],
   awaitProgress: Boolean = false
 ) {
-  def persistenceId: PersistenceId = events.head._1.persistenceId
-  def timeUuid: UUID               = events.head._1.timeUuid
-  def timeBucket: TimeBucket       = events.head._1.timeBucket
+  def persistenceId: PersistenceId = events.head.event.persistenceId
+  def timeUuid: UUID               = events.head.event.timeUuid
+  def timeBucket: TimeBucket       = events.head.event.timeBucket
 }
 
 /**
@@ -100,7 +100,7 @@ private[scylladb] final case class Buffer(
     val firstTimeBucket = write.timeBucket
     // Keep the order of the events. An event can be in an earlier time bucket than the one before it, when it was
     // written by another node with a clock that is behind.
-    val (first, rest) = write.events.span(_._1.timeBucket == firstTimeBucket)
+    val (first, rest) = write.events.span(_.event.timeBucket == firstTimeBucket)
     if (rest.nonEmpty) {
       // this write needs broken up as it spans multiple time buckets
       add(AwaitingWrite(first, None)).add(write.copy(rest))

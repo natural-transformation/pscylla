@@ -84,7 +84,7 @@ class EventSerializationSpec
   private def tagViewsRow(event: Serialized): Row =
     rowOf { session =>
       new TagTables(system, session, statements, settings.eventsByTagSettings, "write", "read")
-        .writeEvents("tag", List(event -> 1L))
+        .writeEvents("tag", List(NumberedEvent(event, 1)))
     }
 
   private def repr(payload: Any, sequenceNr: Long = 1): PersistentRepr =
@@ -167,7 +167,7 @@ class EventSerializationSpec
       }
     }
 
-    // Versions of the Cassandra plugin before 1.0 stored events in another column.
+    // Akka Persistence Cassandra before version 0.10 stored events in another column.
     "fail with an explanation when there is no value in the row" in {
       val row   = FakeDb.row("persistence_id" -> "p-1", "sequence_nr" -> 42L, "timestamp" -> Uuids.timeBased())
       val error = the[IllegalStateException] thrownBy await(events.persistentRepr(row))

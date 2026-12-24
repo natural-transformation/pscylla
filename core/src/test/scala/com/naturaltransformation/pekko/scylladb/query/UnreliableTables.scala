@@ -54,9 +54,12 @@ final class UnreliableTables(statements: JournalStatements, bucketSize: BucketSi
 
   // ScyllaDB keeps the value with the highest timestamp. So these remember when they were written.
   private var progress = Map.empty[PersistenceId, (Long, SequenceNr, TagPidSequenceNr)]
-  private var scanning = Map.empty[PersistenceId, (Long, SequenceNr)]
-  private var messages = Map.empty[PersistenceId, Vector[Row]].withDefaultValue(Vector.empty)
-  private var tagViews = Set.empty[StoredTag]
+
+  // All timestamps that were used for each progress
+  private var progressTimes = Map.empty[(PersistenceId, TagPidSequenceNr), Set[Long]].withDefaultValue(Set.empty)
+  private var scanning      = Map.empty[PersistenceId, (Long, SequenceNr)]
+  private var messages      = Map.empty[PersistenceId, Vector[Row]].withDefaultValue(Vector.empty)
+  private var tagViews      = Set.empty[StoredTag]
 
   /** From now on all requests are fast, and succeed. */
   @volatile var reliable = false
@@ -67,12 +70,13 @@ final class UnreliableTables(statements: JournalStatements, bucketSize: BucketSi
   def connect(clockAhead: Long): FakeCqlSession = new FakeCqlSession(answer(clockAhead))
 
   private def answer(clockAhead: Long)(request: FakeRequest): Future[AsyncResultSet] = {
-    val time = (request.timestamp.getOrElse(System.currentTimeMillis() * 1000)) + clockAhead * 1000
+    // The driver takes the time from the clock of the node, when the plugin doesn't decide about it.
+    val time = request.timestamp.getOrElse((System.currentTimeMillis() + clockAhead) * 1000)
     // There is trouble during a fifth of the time.
     val failed = !reliable && System.nanoTime() / 100.millis.toNanos % 5 == 0 && Random.nextInt(4) == 0
     def run()  =
       if (failed && Random.nextBoolean()) Nil
-      else synchronized(request.statements.flatMap(execute(_, time, clockAhead)))
+      else synchronized(request.statements.flatMap(execute(_, time)))
     // Either the request takes long, or its answer.
     val early = Option.when(Random.nextBoolean())(run())
     after(latency, system.scheduler) {
@@ -84,7 +88,7 @@ final class UnreliableTables(statements: JournalStatements, bucketSize: BucketSi
   private def latency: FiniteDuration =
     Random.nextInt(if (!reliable && Random.nextInt(25) == 0) 200 else 3).millis
 
-  private def execute(s: FakeStatement, time: Long, clockAhead: Long): Seq[Row] = (s.cql, s.values) match {
+  private def execute(s: FakeStatement, time: Long): Seq[Row] = (s.cql, s.values) match {
     case (cql, List(pid: PersistenceId, partition: Long, from: Long, to: Long)) if cql == statements.selectMessages =>
       if (partition > 0) Nil else messages(pid).slice(from.toInt - 1, math.min(to, Int.MaxValue - 1L).toInt)
 
@@ -96,13 +100,13 @@ final class UnreliableTables(statements: JournalStatements, bucketSize: BucketSi
           "tag"                 -> tag,
           "sequence_nr"         -> sequenceNr,
           "tag_pid_sequence_nr" -> number,
-          // `answer` adds the difference of the clocks to all timestamps. The node doesn't know that.
-          "written" -> (written - clockAhead * 1000)
+          "written"             -> written
         )
       }
 
     case (cql, List(pid: PersistenceId, _, sequenceNr: Long, number: Long, _)) if cql == statements.insertTagProgress =>
       if (progress.get(pid).forall(_._1 < time)) progress = progress.updated(pid, (time, sequenceNr, number))
+      progressTimes = progressTimes.updated((pid, number), progressTimes((pid, number)) + time)
       Nil
 
     case (cql, List(pid: PersistenceId)) if cql == statements.selectTagScanningForPersistenceId =>
@@ -188,6 +192,17 @@ final class UnreliableTables(statements: JournalStatements, bucketSize: BucketSi
   /** The sequence numbers of all events with the tag, in order. */
   def tagged(pid: PersistenceId): Seq[SequenceNr] =
     synchronized(messages(pid)).filter(!_.getSet("tags", classOf[String]).isEmpty).map(_.getLong("sequence_nr"))
+
+  /** Number within the tag, and sequence number, of the last event that the next recovery knows. */
+  def lastProgress(pid: PersistenceId): Option[(TagPidSequenceNr, SequenceNr)] =
+    synchronized(progress.get(pid)).map { case (_, sequenceNr, number) => number -> sequenceNr }
+
+  /** Whether all nodes have used the same timestamp for the same progress, and a higher one for later progress. */
+  def progressIsOrdered(pid: PersistenceId): Boolean = {
+    val times =
+      synchronized(progressTimes).toSeq.collect { case ((`pid`, number), used) => number -> used }.sortBy(_._1)
+    times.forall(_._2.size == 1) && times.zip(times.drop(1)).forall { case ((_, one), (_, next)) => one.max < next.min }
+  }
 
   /** Number within the tag, and sequence number, of all rows in the tag_views table. */
   def stored(pid: PersistenceId): Seq[(TagPidSequenceNr, SequenceNr)] =

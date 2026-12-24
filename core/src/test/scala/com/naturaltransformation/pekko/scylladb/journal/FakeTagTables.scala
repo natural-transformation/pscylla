@@ -54,6 +54,9 @@ class FakeTagTables(statements: JournalStatements, tags: Seq[Set[Tag]]) {
   /** The rows of tag_write_progress: sequence number and number within the tag. */
   @volatile var progress: Map[Tag, (Long, Long)] = Map.empty
 
+  // When the rows were written or deleted, in microseconds. ScyllaDB ignores everything with an earlier timestamp.
+  private var progressTimes: Map[Tag, Long] = Map.empty.withDefaultValue(0L)
+
   /** The row of tag_scanning, if there is one. */
   @volatile var scannedTo: Option[Long] = None
 
@@ -83,11 +86,21 @@ class FakeTagTables(statements: JournalStatements, tags: Seq[Set[Tag]]) {
   private def answer(request: FakeRequest): Future[AsyncResultSet] = synchronized {
     request.statements.collectFirst(failing) match {
       case Some(failure) => Future.failed(failure)
-      case None          => Future.successful(FakeDb.pages(request.statements.flatMap(execute)))
+      case None          =>
+        val time = request.timestamp.getOrElse(System.currentTimeMillis() * 1000)
+        Future.successful(FakeDb.pages(request.statements.flatMap(execute(_, time))))
     }
   }
 
-  private def execute(statement: FakeStatement): Seq[Row] = (statement.cql, statement.values) match {
+  /** Deletes the progress of a tag, like an administrator with cqlsh. */
+  def deleteProgress(tag: Tag, time: Long = System.currentTimeMillis() * 1000): Unit = synchronized {
+    if (time >= progressTimes(tag)) {
+      progress -= tag
+      progressTimes = progressTimes.updated(tag, time)
+    }
+  }
+
+  private def execute(statement: FakeStatement, time: Long): Seq[Row] = (statement.cql, statement.values) match {
     case (cql, List("p", partition: Long, from: Long, to: Long)) if cql == statements.selectMessages =>
       if (partition > 0) Nil
       else messages.filter(row => row.getLong("sequence_nr") >= from).takeWhile(_.getLong("sequence_nr") <= to)
@@ -96,11 +109,23 @@ class FakeTagTables(statements: JournalStatements, tags: Seq[Set[Tag]]) {
 
     case (cql, _) if cql == statements.selectTagProgressForPersistenceId =>
       progress.toList.map { case (tag, (sequenceNr, number)) =>
-        FakeDb.row("tag" -> tag, "sequence_nr" -> sequenceNr, "tag_pid_sequence_nr" -> number)
+        FakeDb.row(
+          "tag"                 -> tag,
+          "sequence_nr"         -> sequenceNr,
+          "tag_pid_sequence_nr" -> number,
+          "written"             -> progressTimes(tag)
+        )
       }
 
     case (cql, List("p", tag: Tag, sequenceNr: Long, number: Long, _)) if cql == statements.insertTagProgress =>
-      progress = progress.updated(tag, sequenceNr -> number)
+      if (time > progressTimes(tag)) {
+        progress = progress.updated(tag, sequenceNr -> number)
+        progressTimes = progressTimes.updated(tag, time)
+      }
+      Nil
+
+    case (cql, List("p", tag: Tag)) if cql == statements.deleteTagProgress =>
+      deleteProgress(tag, time)
       Nil
 
     case (cql, _) if cql == statements.selectTagScanningForPersistenceId =>

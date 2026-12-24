@@ -34,10 +34,11 @@ class BufferSpec extends AnyWordSpec with Matchers with BeforeAndAfterAll {
 
   private val tomorrow = Today.next()
 
-  private def awNoSender(events: (Serialized, TagPidSequenceNr)*): AwaitingWrite = AwaitingWrite(events.toList, None)
+  private def awNoSender(events: (Serialized, TagPidSequenceNr)*): AwaitingWrite =
+    AwaitingWrite(events.toList.map { case (event, number) => NumberedEvent(event, number) }, None)
 
   private def aw(sender: ActorRef, events: (Serialized, TagPidSequenceNr)*): AwaitingWrite =
-    AwaitingWrite(events.toList, Some(sender))
+    awNoSender(events: _*).copy(ack = Some(sender))
 
   private def heldEvents(buffer: Buffer): Int = (buffer.nextBatch ++ buffer.pending).map(_.events.size).sum
 

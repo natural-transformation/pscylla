@@ -66,7 +66,7 @@ class TagWritersRestartSpec
     private val clock                                                            = new AtomicLong
     private var messages: Map[PersistenceId, Vector[Serialized]]                 = Map.empty
     private var tagViews: Map[(Tag, PersistenceId, TagPidSequenceNr), Set[Long]] = Map.empty
-    // with the time of the write, because the last write wins, and not the one that arrives last
+    // with the timestamp of the write, because the highest one wins, and not the one that arrives last
     private var progress: Map[(PersistenceId, Tag), (Long, TagProgress)] = Map.empty
     private var scanning: Map[PersistenceId, (Long, SequenceNr)]         = Map.empty
 
@@ -94,19 +94,19 @@ class TagWritersRestartSpec
       !isRepaired && (System.nanoTime() / 100.millis.toNanos) % 4 == 0 && Random.nextInt(3) == 0
 
     val storage: TagStorage = new TagStorage {
-      override def writeEvents(tag: Tag, events: Seq[(Serialized, TagPidSequenceNr)]): Future[Done] =
+      override def writeEvents(tag: Tag, events: Seq[NumberedEvent]): Future[Done] =
         write(
-          events.map { case (event, number) => event.persistenceId -> s"$tag $number is event ${event.sequenceNr}" }: _*
+          events.map(e => e.event.persistenceId -> s"$tag ${e.number} is event ${e.event.sequenceNr}"): _*
         ) { _ =>
-          events.foreach { case (event, number) =>
+          events.foreach { case NumberedEvent(event, number, _) =>
             val key = (tag, event.persistenceId, number)
             tagViews = tagViews.updated(key, tagViews.getOrElse(key, Set.empty) + event.sequenceNr)
           }
         }
 
       override def writeProgress(tag: Tag, saved: TagProgress, offset: UUID): Future[Done] =
-        write(saved.persistenceId -> s"$tag progress ${saved.sequenceNr}, ${saved.tagPidSequenceNr}") { time =>
-          progress = latest(progress, (saved.persistenceId, tag), time -> saved)
+        write(saved.persistenceId -> s"$tag progress ${saved.sequenceNr}, ${saved.tagPidSequenceNr}") { _ =>
+          progress = latest(progress, (saved.persistenceId, tag), saved.written -> saved)
         }
 
       override def writeScanning(persistenceId: PersistenceId, sequenceNr: SequenceNr): Future[Done] =
@@ -211,10 +211,9 @@ class TagWritersRestartSpec
         _       <- write(db.missing(pid, progress))
         _       <- (1 to writes).foldLeft[Future[Any]](Future.unit)((last, _) => last.flatMap(_ => write(db.persist(pid))))
       } yield ()
-      // The next life starts when the writes of this one have ended. Normally that is the case, because a write is
-      // faster than a restart. Otherwise the recovery writes the last events again, which moves their progress back for
-      // a short time. When it stops at that moment, a number can still be used twice after the other node has saved its
-      // scanning position. By default that takes at least 30 seconds, but only 50 ms here.
+      // The next life starts when the writes of this one have ended. Otherwise a node could save its scanning position
+      // before the progress has arrived, because it only waits for 50 ms here. By default that are 30 seconds, which is
+      // longer than a write can take.
       for {
         _ <- life.recover { case _ => () }
         _ <- pattern.gracefulStop(persistentActor, 30.seconds)

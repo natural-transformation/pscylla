@@ -42,13 +42,13 @@ final class FakeTagStorage(probe: ActorRef) extends TagStorage {
   val progressWrites = new Results
   val scanningWrites = new Results
 
-  override def writeEvents(tag: Tag, events: Seq[(Serialized, TagPidSequenceNr)]): Future[Done] = {
+  override def writeEvents(tag: Tag, events: Seq[NumberedEvent]): Future[Done] = {
     tell(EventsWrite.of(tag, events))
     eventWrites.next()
   }
 
   override def writeProgress(tag: Tag, progress: TagProgress, offset: UUID): Future[Done] = {
-    tell(ProgressWrite(tag, progress, offset))
+    tell(ProgressWrite(tag, progress.copy(written = 0), offset))
     progressWrites.next()
   }
 
@@ -64,12 +64,15 @@ object FakeTagStorage {
 
   /** A batch of events, each with its number within the tag. */
   final case class EventsWrite(tag: Tag, events: Seq[(PersistenceId, SequenceNr, TagPidSequenceNr)])
+
+  /** Without its timestamp. [[TagNumbersSpec]] and [[TagProgressSpec]] check that. */
   final case class ProgressWrite(tag: Tag, progress: TagProgress, offset: UUID)
+
   final case class ScanningWrite(persistenceId: PersistenceId, sequenceNr: SequenceNr)
 
   object EventsWrite {
-    def of(tag: Tag, events: Seq[(Serialized, TagPidSequenceNr)]): EventsWrite =
-      EventsWrite(tag, events.map { case (event, number) => (event.persistenceId, event.sequenceNr, number) })
+    def of(tag: Tag, events: Seq[NumberedEvent]): EventsWrite =
+      EventsWrite(tag, events.map(e => (e.event.persistenceId, e.event.sequenceNr, e.number)))
   }
 
   /** How the next writes to a table end. Those for which the test has not decided anything succeed right away. */

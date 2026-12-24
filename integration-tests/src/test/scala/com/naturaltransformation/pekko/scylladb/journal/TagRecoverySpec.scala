@@ -19,7 +19,7 @@ package com.naturaltransformation.pekko.scylladb.journal
 import scala.concurrent.duration._
 
 import com.naturaltransformation.pekko.scylladb.TestEntity.DeleteTo
-import com.naturaltransformation.pekko.scylladb.{ScyllaSpec, TagFixtures}
+import com.naturaltransformation.pekko.scylladb.{ScyllaSpec, StoredRows, TagFixtures}
 
 import org.apache.pekko.persistence.DeleteMessagesSuccess
 import org.apache.pekko.persistence.query.{NoOffset, TimeBasedUUID}
@@ -34,7 +34,7 @@ object TagRecoverySpec {
  * An event is written to the messages table first, and then to the tag_views table. When a node stops in between, the
  * next recovery of the persistence id writes what is missing.
  */
-class TagRecoverySpec extends ScyllaSpec(TagRecoverySpec.Config) with TagFixtures {
+class TagRecoverySpec extends ScyllaSpec(TagRecoverySpec.Config) with StoredRows with TagFixtures {
 
   "The recovery of a persistent actor" must {
 
@@ -103,6 +103,22 @@ class TagRecoverySpec extends ScyllaSpec(TagRecoverySpec.Config) with TagFixture
       persistTagged(start(pid), Set(tag), "4")
       tagNumbers(tag, pid) shouldBe numbered(1L to 4L)
       currentEnvelopes(tag).map(_.offset).take(3) shouldBe offsets
+    }
+
+    // A delete also hides what is written later with an earlier timestamp. Progress has the time of its event.
+    "save the progress again when somebody has deleted it" in {
+      val (pid, tag) = (newPid(), newTag())
+      val entity     = start(pid)
+      persistTagged(entity, Set(tag), "1", "2", "3")
+      stop(entity)
+      awaitTagProgress(pid, tag, 3)
+      cql(s"DELETE FROM $keyspace.tag_write_progress WHERE persistence_id = ?", pid)
+
+      stop(start(pid))
+      awaitTagProgress(pid, tag, 3)
+      persistTagged(start(pid), Set(tag), "4")
+      awaitTagProgress(pid, tag, 4)
+      tagNumbers(tag, pid) shouldBe numbered(1L to 4L)
     }
 
     "keep the offset and the metadata of an event" in {

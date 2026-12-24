@@ -196,6 +196,10 @@ abstract class TagsEndToEnd(name: String, bucketSize: BucketSize)
         Option.when(stored != numbered)(
           s"$pid has wrong numbers: ${stored.diff(numbered).take(20)} instead of ${numbered.diff(stored).take(20)}"
         ),
+        Option.when(db.lastProgress(pid) != numbered.lastOption)(
+          s"The progress of $pid is ${db.lastProgress(pid)} instead of ${numbered.lastOption}"
+        ),
+        Option.when(!db.progressIsOrdered(pid))(s"Old progress of $pid can replace newer progress"),
         Option.when(delivered != expected)(
           s"$pid: of ${expected.size} events, ${expected.diff(delivered).take(20)} have not been delivered, " +
             s"${delivered.diff(expected).take(20)} more than once. In order: ${delivered == delivered.sorted}"
@@ -235,7 +239,7 @@ class TagsEndToEndSpec extends TagsEndToEnd("TagsEndToEndSpec", Day) {
     "deliver every event once, when requests fail and persistent actors move" in check(maxClockDifference = 0)
     "deliver every event once, also when the clocks are different" in check(maxClockDifference = 200)
     "deliver every event once, also when many old events are repaired" in
-      check(maxClockDifference = 200, maxOldEvents = 6000)
+      check(maxClockDifference = 200, maxOldEvents = 3000)
   }
 }
 

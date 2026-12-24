@@ -100,7 +100,8 @@ private[scylladb] object TagWriter {
     seqNrFrom: SequenceNr,
     seqNrTo: SequenceNr,
     tagPidSequenceNr: TagPidSequenceNr,
-    offset: UUID
+    offset: UUID,
+    written: Long
   )
 
   private case object InternalFlush
@@ -111,17 +112,18 @@ private[scylladb] object TagWriter {
   /** Events should be ordered by sequence nr per pid. */
   private[journal] def summarize(batch: Vector[AwaitingWrite]): Map[PersistenceId, PidProgress] =
     batch.flatMap(_.events).foldLeft(Map.empty[PersistenceId, PidProgress]) {
-      case (summary, (event, tagPidSequenceNr)) =>
+      case (summary, NumberedEvent(event, tagPidSequenceNr, written)) =>
         val from = summary.get(event.persistenceId) match {
           case Some(previous) if event.sequenceNr <= previous.seqNrTo =>
             throw new IllegalStateException(
               s"Expected events to be ordered by seqNr. ${event.persistenceId} " +
-                s"Events: ${batch.map(w => (w.persistenceId, w.events.head._1.sequenceNr, w.timeUuid))}"
+                s"Events: ${batch.map(w => (w.persistenceId, w.events.head.event.sequenceNr, w.timeUuid))}"
             )
           case Some(previous) => previous.seqNrFrom
           case None           => event.sequenceNr
         }
-        summary.updated(event.persistenceId, PidProgress(from, event.sequenceNr, tagPidSequenceNr, event.timeUuid))
+        val progress = PidProgress(from, event.sequenceNr, tagPidSequenceNr, event.timeUuid, written)
+        summary.updated(event.persistenceId, progress)
     }
 }
 
@@ -279,7 +281,7 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
     events: Seq[Serialized],
     buffer: Buffer,
     numbers: TagNumbers
-  ): Option[(TagNumbers, Seq[(Serialized, TagPidSequenceNr)])] =
+  ): Option[(TagNumbers, Seq[NumberedEvent])] =
     if (bufferFull(buffer)) {
       rejectWrite(buffer, sender())
       None
@@ -317,8 +319,8 @@ private[scylladb] final class TagWriter(settings: TagWriterSettings, storage: Ta
   // until a restart has happened. This is best effort and expect recovery to replay any
   // events that aren't in the tag progress table
   private def saveProgress(pid: PersistenceId, progress: PidProgress): Future[Done] = {
-    val saved =
-      storage.writeProgress(tag, TagProgress(pid, progress.seqNrTo, progress.tagPidSequenceNr), progress.offset)
+    val row   = TagProgress(pid, progress.seqNrTo, progress.tagPidSequenceNr, progress.written)
+    val saved = storage.writeProgress(tag, row, progress.offset)
     saved.failed.foreach { e =>
       log.warning(
         "Tag progress write has failed for pid: {} progress: {} offset: {}. " +
