@@ -24,22 +24,24 @@ class CqlSpec extends AnyWordSpec with Matchers with ScalaCheckPropertyChecks {
 
   "The name of a keyspace or table" must {
 
-    val longest = "a" * 48
+    val longest = "a" * 192
 
-    "be accepted if it starts with a letter and has only letters, digits and underscores" in {
-      val names = List("a", "Z", "test", "test_1", "a_", "a1", longest)
-      (names ++ names.map(name => s"\"$name\"")).foreach { name =>
+    // These are the rules of ScyllaDB 2026.1 and 2026.4.
+    "be accepted if it has only letters, digits and underscores, and starts with a letter or is in quotes" in {
+      val names  = List("a", "Z", "test", "test_1", "a_", "a1", longest)
+      val quoted = (names ++ List("_", "_test", "1", "1a")).map(name => s"\"$name\"")
+      (names ++ quoted).foreach { name =>
         Cql.validIdentifier("table", name) shouldBe name
       }
     }
 
     "be rejected otherwise, because it ends up in statements as it is" in {
-      val names =
-        List("", "_", "_test", "1", "1a", "test-space", "my table", "'test'", "asdf!", "é", "a.b", s"${longest}b")
+      val names     = List("", "test-space", "my table", "'test'", "asdf!", "é", "a.b", s"${longest}b")
       val quoted    = names.map(name => s"\"$name\"")
+      val unquoted  = List("_", "_test", "1", "1a")
       val badQuotes = List("\"", "\"open", "open\"", "\"a\"b\"", "\"a\"\"b\"")
       val attacks   = List("a; DROP KEYSPACE b", "a\nb", "a (id int PRIMARY KEY) --", "a\n")
-      (names ++ quoted ++ badQuotes ++ attacks).foreach { name =>
+      (names ++ quoted ++ unquoted ++ badQuotes ++ attacks).foreach { name =>
         withClue(s"[$name] ") {
           val failure = the[IllegalArgumentException] thrownBy Cql.validIdentifier("table", name)
           failure.getMessage should include(s"Invalid table name [$name]")

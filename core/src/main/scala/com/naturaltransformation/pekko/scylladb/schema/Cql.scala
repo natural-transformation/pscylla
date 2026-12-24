@@ -19,16 +19,16 @@ package com.naturaltransformation.pekko.scylladb.schema
 /** INTERNAL API: helpers to build CQL text. Only for schema statements, which can't have bind parameters. */
 private[scylladb] object Cql {
 
-  // Letters, digits and underscores, starting with a letter. ScyllaDB has the same rule for quoted names,
-  // where the quotes only make the name case-sensitive.
-  private val Identifier = """[a-zA-Z][a-zA-Z0-9_]{0,47}|"[a-zA-Z][a-zA-Z0-9_]{0,47}""""
+  // Letters, digits and underscores, starting with a letter. That is also the rule of ScyllaDB for quoted names, except
+  // that those can start with any of these characters. And quotes make a name case-sensitive.
+  private val Identifier = """[a-zA-Z][a-zA-Z0-9_]{0,191}|"[a-zA-Z0-9_]{1,192}""""
 
   /** Returns the name of a keyspace or table if it is valid, and throws an `IllegalArgumentException` otherwise. */
   def validIdentifier(kind: String, name: String): String = {
     require(
       name.matches(Identifier),
-      s"Invalid $kind name [$name]. It must start with a letter and may have up to 48 letters, digits and " +
-        "underscores. Put it in double quotes to make it case-sensitive."
+      s"Invalid $kind name [$name]. It must start with a letter and may have up to 192 letters, digits and " +
+        "underscores. Put it in double quotes to make it case-sensitive, or if it starts with something else."
     )
     name
   }
