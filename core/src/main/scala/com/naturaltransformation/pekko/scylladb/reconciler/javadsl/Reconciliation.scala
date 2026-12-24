@@ -42,6 +42,10 @@ final class Reconciliation private (delegate: ScalaReconciliation) {
 
   def this(systemProvider: ClassicActorSystemProvider) = this(new ScalaReconciliation(systemProvider))
 
+  /** For another plugin. `configPath` is the path of the plugin configuration, for example `second-scylladb-plugin`. */
+  def this(systemProvider: ClassicActorSystemProvider, configPath: String) =
+    this(new ScalaReconciliation(systemProvider, configPath))
+
   def deleteTagViewForPersistenceIds(persistenceIds: JSet[String], tag: String): CompletionStage[Done] =
     delegate.deleteTagViewForPersistenceIds(persistenceIds.asScala.toSet, tag).asJava
 

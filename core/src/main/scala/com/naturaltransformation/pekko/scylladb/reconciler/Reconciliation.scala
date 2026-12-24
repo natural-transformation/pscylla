@@ -11,18 +11,22 @@
 
 package com.naturaltransformation.pekko.scylladb.reconciler
 
+import java.lang.{Long => JLong}
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 import scala.concurrent.{ExecutionContext, Future}
+import scala.jdk.CollectionConverters._
 
 import com.datastax.oss.driver.api.core.uuid.Uuids
 
-import com.naturaltransformation.pekko.scylladb.PluginContext
 import com.naturaltransformation.pekko.scylladb.journal._
 import com.naturaltransformation.pekko.scylladb.query.{AllPersistenceIds, PersistenceIdEvents, TagViews}
 import com.naturaltransformation.pekko.scylladb.reconciler.Reconciliation.actorNumber
+import com.naturaltransformation.pekko.scylladb.{PluginContext, PluginSettings, Retries}
 
-import org.apache.pekko.actor.{ActorSystem, ClassicActorSystemProvider, ExtendedActorSystem}
+import org.apache.pekko.actor.{ActorSystem, ClassicActorSystemProvider, ExtendedActorSystem, Scheduler}
+import org.apache.pekko.event.Logging
 import org.apache.pekko.stream.Materializer
 import org.apache.pekko.stream.scaladsl.{Sink, Source}
 import org.apache.pekko.{Done, NotUsed}
@@ -50,9 +54,22 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
       )
     )
 
+  /**
+   * For another plugin, with the settings in its `reconciler` section.
+   *
+   * @param configPath path of the plugin configuration, for example `second-scylladb-plugin`
+   */
+  def this(systemProvider: ClassicActorSystemProvider, configPath: String) =
+    this(
+      systemProvider,
+      new ReconciliationSettings(PluginSettings.toolConfig(systemProvider.classicSystem, configPath, "reconciler"))
+    )
+
   private val system: ActorSystem                 = systemProvider.classicSystem
   private implicit val ec: ExecutionContext       = system.dispatcher
   private implicit val materializer: Materializer = Materializer.matFromSystem(system)
+  private implicit val scheduler: Scheduler       = system.scheduler
+  private val log                                 = Logging(system, classOf[Reconciliation])
 
   private val plugin = new PluginContext(system, settings.pluginLocation)
   import plugin.settings.eventsByTagSettings
@@ -68,12 +85,17 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
    * tag pid sequence numbers.
    *
    * As this has to scan the tag views table for the given tag it is more efficient to
-   * delete several persistence ids at once.
+   * delete several persistence ids at once. There is one query for every time bucket since
+   * `events-by-tag.first-time-bucket`. Set that to the time of the first event, because by
+   * default it is in 2015. Older events are not deleted.
+   *
+   * If this fails then do it again before the persistence ids are used. Otherwise a part of their
+   * events is missing in the tag views, and no recovery repairs that.
    */
   def deleteTagViewForPersistenceIds(persistenceIds: Set[String], tag: String): Future[Done] =
     deleteTagViewForPersistenceIds(persistenceIds, tag, keepProgress = false)
 
-  /** INTERNAL API */
+  /** INTERNAL API: `keepProgress` is needed when the persistence ids get new events, which must not start with number 1. */
   private[scylladb] def deleteTagViewForPersistenceIds(
     persistenceIds: Set[String],
     tag: String,
@@ -84,13 +106,11 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
              .positions(
                tag,
                Uuids.startOf(eventsByTagSettings.firstTimeBucket.key),
-               Uuids.endOf(System.currentTimeMillis())
+               Uuids.endOf(System.currentTimeMillis()),
+               withRetries = true
              )
              .filter { case (pid, _) => persistenceIds.contains(pid) }
-             .mapAsync(1) { case (pid, position) =>
-               val bucket = TimeBucket(position.offset, eventsByTagSettings.bucketSize)
-               tagTables.deleteEvent(tag, bucket, position.offset, pid, position.tagPidSequenceNr)
-             }
+             .mapAsync(1) { case (pid, position) => deleteEvent(tag, position.offset, pid) }
              .runWith(Sink.ignore)
       // Not all at once, because the driver refuses too many requests at the same time.
       _ <- Source(persistenceIds)
@@ -100,6 +120,44 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
              }
              .runWith(Sink.ignore)
     } yield Done
+
+  /** INTERNAL API: when the events in the journal were written, and their tags. Only of events with tags. */
+  private[scylladb] def taggedEvents(persistenceId: String): Source[(UUID, Set[String]), NotUsed] = {
+    val sequenceNrs = new SequenceNrs(session, statements, plugin.settings.journalSettings, settings.readProfile)
+    Source
+      .futureSource(for {
+        highest <- sequenceNrs.highest(persistenceId, from = 0)
+        ps      <- session.prepare(statements.selectTagsOfEvents)
+      } yield {
+        // Events can be in the partition after their own one.
+        val last = Partitions.partitionNr(highest, plugin.settings.journalSettings.targetPartitionSize) + 1
+        Source(0L to last).flatMapConcat { partition =>
+          session.select(ps.bind(persistenceId, partition: JLong).setExecutionProfileName(settings.readProfile))
+        }
+      })
+      .mapMaterializedValue(_ => NotUsed)
+      .map(row => row.getUuid("timestamp") -> row.getSet("tags", classOf[String]).asScala.toSet)
+      .filter { case (_, tags) => tags.nonEmpty }
+  }
+
+  /**
+   * INTERNAL API: deletes the rows in the tag views of all events that are in the journal. It knows where they are, so it
+   * also finds what a scan doesn't: events before `first-time-bucket`.
+   */
+  private[scylladb] def deleteTaggedEventsOfJournal(persistenceId: String): Future[Done] =
+    taggedEvents(persistenceId)
+      .mapAsync(1) { case (offset, tags) => Future.traverse(tags)(deleteEvent(_, offset, persistenceId)) }
+      .runWith(Sink.ignore)
+
+  /** Tries again after a failure. Otherwise a part of the events would be left, and no recovery repairs that. */
+  private def deleteEvent(tag: String, offset: UUID, persistenceId: String): Future[Done] =
+    Retries.retry(
+      eventsByTagSettings.retrySettings,
+      onFailure = (attempt, reason, nextRetry) =>
+        log.warning(
+          s"Delete from tag [$tag] failed. Attempt $attempt. Next retry in: ${nextRetry.toCoarsest}. Reason: $reason"
+        )
+    )(() => tagTables.deleteEvent(tag, offset, persistenceId))
 
   /**
    * Assumes that the tag views table contains no elements for the given persistence id.
@@ -151,7 +209,14 @@ final class Reconciliation(systemProvider: ClassicActorSystemProvider, settings:
 
   /** Fills the all_persistence_ids table from the messages table. This is slow, because it reads the whole table. */
   def rebuildAllPersistenceIds(): Future[Done] = {
-    val writer = new EventWriter(session, statements, plugin.settings.journalSettings)
-    new AllPersistenceIds(plugin).currentFromMessages().mapAsync(10)(writer.registerPersistenceId).runWith(Sink.ignore)
+    val insert = session.prepareOnce(statements.insertIntoAllPersistenceIds)
+    new AllPersistenceIds(plugin, settings.readProfile)
+      .currentFromMessages()
+      .mapAsync(10) { pid =>
+        insert.futureResult().flatMap { ps =>
+          session.executeWrite(ps.bind(pid).setExecutionProfileName(settings.writeProfile))
+        }
+      }
+      .runWith(Sink.ignore)
   }
 }

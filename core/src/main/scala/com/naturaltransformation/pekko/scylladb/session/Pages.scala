@@ -47,13 +47,20 @@ private[scylladb] object Pages {
       case row                     => Future.successful(row)
     }
 
-  /** The rows of all pages. A page is only fetched when downstream asks for more rows. */
-  def rows(firstPage: () => Future[AsyncResultSet])(implicit ec: ExecutionContext): Source[Row, NotUsed] =
+  /**
+   * The rows of all pages. A page is only fetched when downstream asks for more rows.
+   *
+   * @param read fetches a page. It may do that more than once, to try again after a failure.
+   */
+  def rows(
+    firstPage: () => Future[AsyncResultSet],
+    read: (() => Future[AsyncResultSet]) => Future[AsyncResultSet] = _.apply()
+  )(implicit ec: ExecutionContext): Source[Row, NotUsed] =
     Source
       .unfoldAsync(Option(firstPage)) {
         case None        => Future.successful(None)
         case Some(fetch) =>
-          fetch().map { rs =>
+          read(fetch).map { rs =>
             val nextPage = Option.when(rs.hasMorePages)(() => rs.fetchNextPage().asScala)
             Some(nextPage -> rs.currentPage().asScala.toVector)
           }

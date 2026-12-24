@@ -43,6 +43,10 @@ private[scylladb] final class JournalStatements(settings: PluginSettings) {
     s"""SELECT $eventColumns, partition_nr, tags FROM $messages
        |WHERE persistence_id = ? AND partition_nr = ? AND sequence_nr >= ? AND sequence_nr <= ?""".stripMargin
 
+  /** The time and the tags of all events in a partition, for the tools. */
+  def selectTagsOfEvents: String =
+    s"SELECT timestamp, tags FROM $messages WHERE persistence_id = ? AND partition_nr = ?"
+
   def selectHighestSequenceNr: String =
     s"""SELECT sequence_nr FROM $messages
        |WHERE persistence_id = ? AND partition_nr = ?
@@ -92,8 +96,7 @@ private[scylladb] final class JournalStatements(settings: PluginSettings) {
 
   def deleteTagView: String =
     s"""DELETE FROM $tagViews
-       |WHERE tag_name = ? AND timebucket = ? AND timestamp = ? AND persistence_id = ?
-       |  AND tag_pid_sequence_nr = ?""".stripMargin
+       |WHERE tag_name = ? AND timebucket = ? AND timestamp = ? AND persistence_id = ?""".stripMargin
 
   def selectEventsByTag: String =
     s"""SELECT $eventColumns, tag_pid_sequence_nr FROM $tagViews

@@ -21,7 +21,7 @@ import com.datastax.oss.driver.api.core.cql.{AsyncResultSet, Row}
 
 import com.naturaltransformation.pekko.scylladb._
 import com.naturaltransformation.pekko.scylladb.journal.{JournalStatements, TimeBucket}
-import com.naturaltransformation.pekko.scylladb.session.ScyllaSession
+import com.naturaltransformation.pekko.scylladb.session.{Pages, ScyllaSession}
 
 import org.apache.pekko.NotUsed
 import org.apache.pekko.actor.{ActorSystem, Scheduler}
@@ -133,8 +133,18 @@ private[scylladb] final class TagViews(
    * The positions of all events with offsets from `from` (exclusive) to `to` (inclusive).
    *
    * There is one query for each time bucket in between, so this is slow for a long period of time.
+   *
+   * @param withRetries whether to try again when a query fails, see the `retries` settings
    */
-  def positions(tag: Tag, from: UUID, to: UUID): Source[(PersistenceId, TagPosition), NotUsed] = {
+  def positions(
+    tag: Tag,
+    from: UUID,
+    to: UUID,
+    withRetries: Boolean = false
+  ): Source[(PersistenceId, TagPosition), NotUsed] = {
+    def read(page: () => Future[AsyncResultSet]): Future[AsyncResultSet] =
+      if (withRetries) retry(tag, "Scan of all events.")(page()) else page()
+
     val lastBucket = TimeBucket(to, settings.bucketSize)
     Source
       .unfold(TimeBucket(from, settings.bucketSize)) { bucket =>
@@ -145,7 +155,7 @@ private[scylladb] final class TagViews(
           ps.bind(tag, bucket.key: JLong, from, to).setExecutionProfileName(readProfile)
         }
       }
-      .flatMapConcat(statement => session.select(statement))
+      .flatMapConcat(statement => Pages.rows(() => session.firstPage(statement), read))
       .map { row =>
         row.getString("persistence_id") -> TagPosition(row.getLong("tag_pid_sequence_nr"), row.getUuid("timestamp"))
       }

@@ -33,8 +33,13 @@ private[session] object DiscoverySessionProvider {
 
   def connect(system: ActorSystem, config: Config)(implicit ec: ExecutionContext): Future[CqlSession] =
     contactPoints(system, config.getConfig("service-discovery")).flatMap { addresses =>
-      val found = ConfigValueFactory.fromIterable(addresses.asJava)
-      CqlSessionProvider.open(CqlSessionProvider.driverConfig(system, config).withValue("basic.contact-points", found))
+      val driverConfig = CqlSessionProvider
+        .driverConfig(system, config)
+        .withValue("basic.contact-points", ConfigValueFactory.fromIterable(addresses.asJava))
+        // The addresses can be outdated a moment later. So don't try them for ever. The next use of the session looks for
+        // the current ones.
+        .withValue("advanced.reconnect-on-init", ConfigValueFactory.fromAnyRef(false))
+      CqlSessionProvider.open(system, driverConfig)
     }
 
   private def contactPoints(system: ActorSystem, config: Config)(implicit ec: ExecutionContext): Future[Seq[String]] = {

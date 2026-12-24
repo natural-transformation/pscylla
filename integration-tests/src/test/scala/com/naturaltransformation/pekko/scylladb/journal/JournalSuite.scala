@@ -23,8 +23,6 @@ import com.naturaltransformation.pekko.scylladb.{ScyllaSpec, TestEntity}
 import org.apache.pekko.actor.ActorRef
 import org.apache.pekko.persistence.SaveSnapshotSuccess
 
-import org.scalatest.time.{Minutes, Span}
-
 object JournalSuite {
 
   /** For suites that don't use tags. It saves three tables. A busy server needs some seconds for each of them. */
@@ -38,13 +36,6 @@ object JournalSuite {
  * to see.
  */
 abstract class JournalSuite(overrides: String = "") extends ScyllaSpec(overrides) {
-
-  override protected def beforeAll(): Unit = {
-    // ScyllaDB changes the schema one statement at a time. When many suites start on a busy server, the last one has to
-    // wait for some minutes.
-    queries.initialize().futureValue(timeout(Span(5, Minutes)))
-    super.beforeAll()
-  }
 
   def event(sequenceNr: Long): String = s"e-$sequenceNr"
 

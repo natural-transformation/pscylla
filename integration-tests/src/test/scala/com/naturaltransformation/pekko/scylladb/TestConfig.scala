@@ -89,6 +89,7 @@ object TestConfig {
             advanced-shard-awareness.enabled = false
           }
           control-connection.timeout = 30s
+          heartbeat.timeout = 30s
         }
       }
     """)

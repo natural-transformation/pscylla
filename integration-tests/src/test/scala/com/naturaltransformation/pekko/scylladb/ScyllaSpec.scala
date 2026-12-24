@@ -35,7 +35,7 @@ import org.apache.pekko.testkit.{ImplicitSender, TestKitBase}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.concurrent.{Eventually, ScalaFutures}
 import org.scalatest.matchers.should.Matchers
-import org.scalatest.time.{Millis, Seconds, Span}
+import org.scalatest.time.{Millis, Minutes, Seconds, Span}
 import org.scalatest.wordspec.AnyWordSpecLike
 
 /**
@@ -84,8 +84,9 @@ abstract class ScyllaSpec(overrides: String = "")
 
   override protected def beforeAll(): Unit = {
     super.beforeAll()
-    // Creates the tables. Do that before the tests, because it takes some time.
-    queries.initialize().futureValue(timeout(Span(60, Seconds)))
+    // Creates the tables. Do that before the tests, because it takes some time. ScyllaDB changes the schema one statement
+    // at a time. When many suites start on a busy server, the last one has to wait for some minutes.
+    queries.initialize().futureValue(timeout(Span(5, Minutes)))
   }
 
   override protected def afterAll(): Unit = {

@@ -64,8 +64,14 @@ private[scylladb] final class EventsByTagSettings(system: ActorSystem, config: C
 
   val tagWriteTimeout: FiniteDuration = duration("tag-write-timeout")
 
+  private val maxMessageBatchSize = tagConfig.getInt("max-message-batch-size")
+  require(
+    maxMessageBatchSize > 0,
+    s"events-by-tag.max-message-batch-size must be greater than 0, but was $maxMessageBatchSize"
+  )
+
   val tagWriterSettings: TagWriterSettings = TagWriterSettings(
-    tagConfig.getInt("max-message-batch-size"),
+    maxMessageBatchSize,
     // no limit can be spelled either as `0` or as `unlimited`/`off`
     lowerCase("max-buffer-size") match {
       case "unlimited" | "off" | "false" => 0

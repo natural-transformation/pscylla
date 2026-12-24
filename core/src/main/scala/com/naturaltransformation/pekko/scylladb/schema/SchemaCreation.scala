@@ -39,8 +39,8 @@ private[scylladb] object SchemaCreation {
   // How long to wait until all nodes know a change, see awaitAgreement.
   private val agreementTimeout = 10.seconds
 
-  private val afterPause: ExecutionContext =
-    ExecutionContext.fromExecutor(CompletableFuture.delayedExecutor(50, TimeUnit.MILLISECONDS))
+  private def after(delay: FiniteDuration): ExecutionContext =
+    ExecutionContext.fromExecutor(CompletableFuture.delayedExecutor(delay.toMillis, TimeUnit.MILLISECONDS))
 
   /**
    * Creates what the journal and the snapshot store need.
@@ -100,15 +100,20 @@ private[scylladb] object SchemaCreation {
    * On a cluster a statement also fails when another change is made at the same time. ScyllaDB does that itself: it
    * splits the tablets of a new table, while the next table is being created.
    *
-   * All statements can be repeated. When ScyllaDB refuses a statement, another attempt doesn't help.
+   * All statements can be repeated. When ScyllaDB refuses a statement, another attempt doesn't help. There is one
+   * exception. When a server is so busy that CREATE KEYSPACE is sent twice, the second one is answered at once, because the
+   * keyspace exists by then. But not all shards know it yet, and they refuse to create tables in it.
    */
   private def execute(session: CqlSession, statement: String, attempt: Int = 1)(implicit
     ec: ExecutionContext
   ): Future[Unit] =
     session.executeAsync(statement).asScala.map(_ => ()).recoverWith {
-      case NonFatal(e) if attempt < maxAttempts && !e.isInstanceOf[QueryValidationException] =>
-        execute(session, statement, attempt + 1)
+      case NonFatal(e) if attempt < maxAttempts && mayWorkLater(e) =>
+        Future.unit.flatMap(_ => execute(session, statement, attempt + 1))(after(attempt * 200.millis))
     }
+
+  private def mayWorkLater(failure: Throwable): Boolean =
+    !failure.isInstanceOf[QueryValidationException] || failure.getMessage.contains("Can't find a keyspace")
 
   /**
    * Waits until all nodes know the last change. The next statement can go to another node, and it would fail there. The
@@ -128,7 +133,7 @@ private[scylladb] object SchemaCreation {
       .recover { case NonFatal(_) => true }
       .flatMap { agreed =>
         if (agreed || deadline.isOverdue()) FutureUnit
-        else Future.unit.flatMap(_ => awaitAgreement(session, deadline))(afterPause)
+        else Future.unit.flatMap(_ => awaitAgreement(session, deadline))(after(50.millis))
       }
   }
 

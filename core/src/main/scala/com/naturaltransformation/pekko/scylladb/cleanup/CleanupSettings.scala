@@ -26,5 +26,7 @@ final class CleanupSettings(config: Config) {
   def getOperationTimeout: java.time.Duration = operationTimeout.toJava
 
   val logProgressEvery: Int = config.getInt("log-progress-every")
-  val dryRun: Boolean       = config.getBoolean("dry-run")
+  require(logProgressEvery > 0, s"cleanup.log-progress-every must be greater than 0, but was $logProgressEvery")
+
+  val dryRun: Boolean = config.getBoolean("dry-run")
 }

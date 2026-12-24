@@ -21,7 +21,9 @@ import org.apache.pekko.stream.ActorAttributes
 import org.apache.pekko.stream.scaladsl.Source
 
 /** INTERNAL API: reads all persistence ids. */
-private[scylladb] final class AllPersistenceIds(plugin: PluginContext)(implicit ec: ExecutionContext) {
+private[scylladb] final class AllPersistenceIds(plugin: PluginContext, readProfile: String)(implicit
+  ec: ExecutionContext
+) {
   import plugin.{session, statements}
   private val settings = plugin.settings.querySettings
 
@@ -50,7 +52,7 @@ private[scylladb] final class AllPersistenceIds(plugin: PluginContext)(implicit 
           refreshInterval,
           () =>
             session.prepare(statement).flatMap { ps =>
-              session.firstPage(ps.bind().setExecutionProfileName(settings.readProfile))
+              session.firstPage(ps.bind().setExecutionProfileName(readProfile))
             }
         )
       )

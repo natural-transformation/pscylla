@@ -73,7 +73,7 @@ private[scylladb] final class EventWriter(
   }
 
   /** Adds a persistence id to the all_persistence_ids table. */
-  def registerPersistenceId(persistenceId: String): Future[Done] =
+  private def registerPersistenceId(persistenceId: String): Future[Done] =
     insertPersistenceId.futureResult().flatMap { ps =>
       session.executeWrite(ps.bind(persistenceId).setExecutionProfileName(settings.writeProfile))
     }

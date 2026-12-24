@@ -92,7 +92,7 @@ final class ScyllaReadJournal private[query] (system: ExtendedActorSystem, confi
   private val tagViews =
     new TagViews(system, plugin.session, plugin.statements, eventsByTagSettings, querySettings.readProfile)
   private val eventsOfTag       = new TagEvents(system, tagViews, plugin.settings)
-  private val allPersistenceIds = new AllPersistenceIds(plugin)
+  private val allPersistenceIds = new AllPersistenceIds(plugin, querySettings.readProfile)
 
   /** Data Access Object for arbitrary queries or updates. */
   val session: ScyllaSession = plugin.session

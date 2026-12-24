@@ -39,6 +39,10 @@ final class Cleanup private (delegate: ScalaCleanup) {
 
   def this(systemProvider: ClassicActorSystemProvider) = this(new ScalaCleanup(systemProvider))
 
+  /** For another plugin. `configPath` is the path of the plugin configuration, for example `second-scylladb-plugin`. */
+  def this(systemProvider: ClassicActorSystemProvider, configPath: String) =
+    this(new ScalaCleanup(systemProvider, configPath))
+
   /** @return metadata of the oldest snapshot that is kept, or empty if there are no snapshots */
   def deleteBeforeSnapshot(
     persistenceId: String,

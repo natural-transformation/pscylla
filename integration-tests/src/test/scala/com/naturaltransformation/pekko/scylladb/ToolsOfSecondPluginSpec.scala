@@ -16,9 +16,10 @@
 
 package com.naturaltransformation.pekko.scylladb
 
-import com.typesafe.config.{Config, ConfigFactory}
+import com.typesafe.config.ConfigFactory
 
-import com.naturaltransformation.pekko.scylladb.reconciler.{Reconciliation, ReconciliationSettings}
+import com.naturaltransformation.pekko.scylladb.cleanup.Cleanup
+import com.naturaltransformation.pekko.scylladb.reconciler.Reconciliation
 
 import org.apache.pekko.actor.{ActorSystem, Props}
 import org.apache.pekko.persistence.Recovery
@@ -49,6 +50,7 @@ class ToolsOfSecondPluginSpec extends ScyllaSpec with StoredRows {
       second-plugin {
         journal.keyspace = $second
         snapshot.keyspace = $second
+        cleanup.dry-run = off
       }
     """)
     ActorSystem(
@@ -66,12 +68,6 @@ class ToolsOfSecondPluginSpec extends ScyllaSpec with StoredRows {
     super.afterAll()
     cql(s"DROP KEYSPACE IF EXISTS $second")
   }
-
-  /** The settings of a tool, for the second plugin. */
-  private def settings(tool: String): Config =
-    ConfigFactory
-      .parseString("plugin-location = second-plugin")
-      .withFallback(system.settings.config.getConfig(s"pekko.persistence.scylladb.$tool"))
 
   /** The tables in which the second plugin has rows of the persistence id. */
   private def storedInSecond(pid: String): Set[String] =
@@ -97,7 +93,7 @@ class ToolsOfSecondPluginSpec extends ScyllaSpec with StoredRows {
     "delete everything of the plugin that it is configured for, and nothing else" in {
       val pid    = newEntities(newTag())
       val before = stored(pid)
-      newCleanup("plugin-location = second-plugin").deleteAll(pid, neverUsePersistenceIdAgain = true).futureValue
+      new Cleanup(system, "second-plugin").deleteAll(pid, neverUsePersistenceIdAgain = true).futureValue
 
       storedInSecond(pid) shouldBe empty
       stored(pid) shouldBe before
@@ -109,7 +105,7 @@ class ToolsOfSecondPluginSpec extends ScyllaSpec with StoredRows {
       val tag            = newTag()
       val pid            = newEntities(tag)
       val before         = stored(pid)
-      val reconciliation = new Reconciliation(system, new ReconciliationSettings(settings("reconciler")))
+      val reconciliation = new Reconciliation(system, "second-plugin")
 
       reconciliation.deleteTagViewForPersistenceIds(Set(pid), tag).futureValue
       storedInSecond(pid) should contain noneOf ("tag_views", "tag_write_progress")

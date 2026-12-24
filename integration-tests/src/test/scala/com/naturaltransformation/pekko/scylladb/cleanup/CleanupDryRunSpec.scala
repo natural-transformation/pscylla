@@ -48,16 +48,16 @@ class CleanupDryRunSpec
     Operation("deleteAllEvents", 1)(_.deleteAllEvents(_, neverUsePersistenceIdAgain = false)),
     Operation("deleteAllEvents forever", 1)(_.deleteAllEvents(_, neverUsePersistenceIdAgain = true)),
     Operation("deleteAllEvents of a list", 1)((cleanup, pid) => cleanup.deleteAllEvents(List(pid), true)),
-    Operation("deleteAllTaggedEvents", 2)(_.deleteAllTaggedEvents(_)),
-    Operation("deleteAllTaggedEvents of a list", 2)((cleanup, pid) => cleanup.deleteAllTaggedEvents(List(pid))),
+    Operation("deleteAllTaggedEvents", 3)(_.deleteAllTaggedEvents(_)),
+    Operation("deleteAllTaggedEvents of a list", 3)((cleanup, pid) => cleanup.deleteAllTaggedEvents(List(pid))),
     Operation("cleanupBeforeSnapshot", 2)(_.cleanupBeforeSnapshot(_, 1)),
     Operation("cleanupBeforeSnapshot with a time", 2)(_.cleanupBeforeSnapshot(_, 1, later)),
     Operation("cleanupBeforeSnapshot of a list", 2)((cleanup, pid) => cleanup.cleanupBeforeSnapshot(List(pid), 1)),
     Operation("cleanupBeforeSnapshot of a list with a time", 2) { (cleanup, pid) =>
       cleanup.cleanupBeforeSnapshot(List(pid), 1, later)
     },
-    Operation("deleteAll", 4)(_.deleteAll(_, neverUsePersistenceIdAgain = true)),
-    Operation("deleteAll of a list", 4)((cleanup, pid) => cleanup.deleteAll(List(pid), true))
+    Operation("deleteAll", 5)(_.deleteAll(_, neverUsePersistenceIdAgain = true)),
+    Operation("deleteAll of a list", 5)((cleanup, pid) => cleanup.deleteAll(List(pid), true))
   )
 
   /** An entity that has rows in every table. */

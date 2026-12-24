@@ -15,7 +15,11 @@ import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.FutureConverters._
 import scala.util.Failure
 
-import com.datastax.oss.driver.api.core.CqlSession
+import com.datastax.oss.driver.api.core.config.DriverConfigLoader
+import com.datastax.oss.driver.api.core.context.DriverContext
+import com.datastax.oss.driver.api.core.session.ProgrammaticArguments
+import com.datastax.oss.driver.api.core.{CqlSession, CqlSessionBuilder}
+import com.datastax.oss.driver.internal.core.context.InternalDriverContext
 import com.typesafe.config.{Config, ConfigFactory}
 
 import org.apache.pekko.actor.{ActorSystem, ExtendedActorSystem}
@@ -42,7 +46,7 @@ class DefaultSessionProvider(system: ActorSystem, config: Config) extends CqlSes
 
   override def connect()(implicit ec: ExecutionContext): Future[CqlSession] =
     if (config.getString("service-discovery.name").nonEmpty) DiscoverySessionProvider.connect(system, config)
-    else CqlSessionProvider.open(CqlSessionProvider.driverConfig(system, config))
+    else CqlSessionProvider.open(system, CqlSessionProvider.driverConfig(system, config))
 }
 
 object CqlSessionProvider {
@@ -82,6 +86,33 @@ object CqlSessionProvider {
   }
 
   /** Open a session with the given driver configuration. */
-  private[session] def open(driverConfig: Config): Future[CqlSession] =
-    CqlSession.builder().withConfigLoader(new DriverConfigLoaderFromConfig(driverConfig)).buildAsync().asScala
+  private[session] def open(system: ActorSystem, driverConfig: Config): Future[CqlSession] = {
+    val builder = new ConnectingSessionBuilder
+    system.whenTerminated.foreach(_ => builder.stopConnecting())(ExecutionContext.global)
+    builder.withConfigLoader(new DriverConfigLoaderFromConfig(driverConfig)).buildAsync().asScala
+  }
+}
+
+/**
+ * INTERNAL API: opens a session that can be given up.
+ *
+ * With `advanced.reconnect-on-init` the driver tries to connect for ever. Nobody has a session yet that could be closed, so
+ * its threads would keep the JVM alive after the actor system has ended.
+ */
+private[session] final class ConnectingSessionBuilder extends CqlSessionBuilder {
+  @volatile private var context: Option[InternalDriverContext] = None
+
+  override protected def buildContext(loader: DriverConfigLoader, arguments: ProgrammaticArguments): DriverContext = {
+    val built = super.buildContext(loader, arguments)
+    context = Some(built.asInstanceOf[InternalDriverContext])
+    built
+  }
+
+  /**
+   * Lets the first connection fail if there is none yet. The driver then closes itself.
+   *
+   * Don't cancel the result of `buildAsync` instead. When the driver has a connection, but is not ready yet, it would go
+   * on, and nobody could close the session any more.
+   */
+  def stopConnecting(): Unit = context.foreach(_.getTopologyMonitor.initFuture().toCompletableFuture.cancel(true))
 }

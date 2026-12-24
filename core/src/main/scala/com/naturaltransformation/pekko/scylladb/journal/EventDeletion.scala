@@ -101,6 +101,9 @@ private[scylladb] final class EventDeletion(
     } yield Done
   }
 
+  /** Fails when `support-deletes` is off. */
+  def checkSupported(): Future[Unit] = ifSupported(FutureUnit)
+
   private def ifSupported(delete: => Future[Unit]): Future[Unit] =
     if (settings.supportDeletes) delete
     else Future.failed(new IllegalArgumentException("Deletes not supported because config support-deletes=off"))

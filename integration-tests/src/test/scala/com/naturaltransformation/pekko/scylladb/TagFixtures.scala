@@ -185,7 +185,7 @@ trait TagFixtures { this: ScyllaSpec =>
     val (kept, lost) = tagViewRows(tag, pid).partition(_.tagPidSequenceNr <= after)
     lost.foreach { row =>
       tagTables
-        .deleteEvent(tag, TimeBucket(row.offset, bucketSize), row.offset, pid, row.tagPidSequenceNr)
+        .deleteEvent(tag, row.offset, pid)
         .futureValue
     }
     kept.lastOption match {

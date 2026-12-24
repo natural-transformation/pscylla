@@ -14,16 +14,14 @@ package com.naturaltransformation.pekko.scylladb.cleanup
 import java.lang.{Integer => JInt, Long => JLong}
 
 import scala.concurrent.{ExecutionContext, Future}
-import scala.util.{Failure, Success}
 
 import com.datastax.oss.driver.api.core.cql.Row
-import com.typesafe.config.ConfigValueFactory
 
 import com.naturaltransformation.pekko.scylladb.journal.{EventDeletion, SequenceNrs}
-import com.naturaltransformation.pekko.scylladb.reconciler.{Reconciliation, ReconciliationSettings}
-import com.naturaltransformation.pekko.scylladb.session.MissingTable
+import com.naturaltransformation.pekko.scylladb.reconciler.Reconciliation
+import com.naturaltransformation.pekko.scylladb.session.{MissingKeyspace, MissingTable}
 import com.naturaltransformation.pekko.scylladb.snapshot.{SnapshotStatements, SnapshotTable}
-import com.naturaltransformation.pekko.scylladb.{FutureDone, PluginContext}
+import com.naturaltransformation.pekko.scylladb.{FutureDone, PluginContext, PluginSettings}
 
 import org.apache.pekko.Done
 import org.apache.pekko.actor.{ActorSystem, ClassicActorSystemProvider}
@@ -46,6 +44,11 @@ import org.apache.pekko.stream.scaladsl.Sink
  * of the list. It's possible to parallelize the deletes by running several cleanup operations
  * at the same time operating on different sets of `persistenceIds`.
  *
+ * Wait a minute or two after the persistent actors have stopped. Until then the journal can still write rows for them. And
+ * when the clock of their node is ahead, a delete doesn't remove what they have just written.
+ *
+ * If an operation fails, repeat it before the persistence ids are used again. All operations can be repeated.
+ *
  * WARNING: deleting events is generally discouraged in event sourced systems.
  *          once deleted the event by tag view can not be re-built
  */
@@ -55,6 +58,17 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
     this(
       systemProvider,
       new CleanupSettings(systemProvider.classicSystem.settings.config.getConfig("pekko.persistence.scylladb.cleanup"))
+    )
+
+  /**
+   * For another plugin, with the settings in its `cleanup` section.
+   *
+   * @param configPath path of the plugin configuration, for example `second-scylladb-plugin`
+   */
+  def this(systemProvider: ClassicActorSystemProvider, configPath: String) =
+    this(
+      systemProvider,
+      new CleanupSettings(PluginSettings.toolConfig(systemProvider.classicSystem, configPath, "cleanup"))
     )
 
   import settings._
@@ -77,17 +91,14 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
   )
   private val snapshots          = new SnapshotTable(system, plugin.session, snapshotSettings)
   private val snapshotStatements = new SnapshotStatements(snapshotSettings)
-  // The settings of a second plugin are a copy of the default ones, and the copy still has the location of the default
-  // plugin. So use our own location, or else the events of the wrong plugin are deleted.
-  private lazy val tags = new Reconciliation(
-    system,
-    new ReconciliationSettings(
-      system.settings.config
-        .getConfig(s"$pluginLocation.reconciler")
-        .withValue("plugin-location", ConfigValueFactory.fromAnyRef(pluginLocation))
-    )
-  )
+  private lazy val tags          = new Reconciliation(system, pluginLocation)
 
+  log.info(
+    "Cleanup of plugin [{}] with the keyspaces [{}] and [{}]",
+    pluginLocation,
+    journalSettings.keyspace.name,
+    snapshotSettings.keyspace.name
+  )
   if (dryRun)
     log.info("Cleanup running in dry run mode. No operations will be executed against the database, only logged")
 
@@ -114,16 +125,18 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
   ): Future[Option[SnapshotMetadata]] = {
     require(snapshotsToKeep >= 1, "must keep at least one snapshot")
     require(keepAfterUnixTimestamp >= 0, "keepAfter must be greater than 0")
-    plugin.session.prepare(snapshotStatements.selectAllMetadata).flatMap { ps =>
-      plugin.session
-        .select(ps.bind(persistenceId).setExecutionProfileName(snapshotSettings.readProfile))
-        .zipWithIndex
-        // Don't stop at the first one that is too old. The clocks of two nodes differ, so there can be a newer one before it.
-        .filter { case (row, index) => row.getLong("timestamp") > keepAfterUnixTimestamp || index < snapshotsToKeep }
-        .map { case (row, _) => row }
-        .runWith(Sink.lastOption)
-        .flatMap(deleteBefore(persistenceId, _))
-    }
+    inTime {
+      plugin.session.prepare(snapshotStatements.selectAllMetadata).flatMap { ps =>
+        plugin.session
+          .select(ps.bind(persistenceId).setExecutionProfileName(snapshotSettings.readProfile))
+          .zipWithIndex
+          // Don't stop at the first one that is too old. The clocks of two nodes differ, so there can be a newer one
+          // before it.
+          .filter { case (row, index) => row.getLong("timestamp") > keepAfterUnixTimestamp || index < snapshotsToKeep }
+          .map { case (row, _) => row }
+          .runWith(Sink.lastOption)
+      }
+    }.flatMap(deleteBefore(persistenceId, _))
   }
 
   /**
@@ -136,13 +149,13 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
    */
   def deleteBeforeSnapshot(persistenceId: String, maxSnapshotsToKeep: Int): Future[Option[SnapshotMetadata]] = {
     require(maxSnapshotsToKeep >= 1, "Must keep at least one snapshot")
-    for {
-      ps   <- plugin.session.prepare(snapshotStatements.selectLatestMetadata)
-      rows <- plugin.session.selectAll(
-                ps.bind(persistenceId, maxSnapshotsToKeep: JInt).setExecutionProfileName(snapshotSettings.readProfile)
-              )
-      oldest <- deleteBefore(persistenceId, rows.lastOption)
-    } yield oldest
+    inTime {
+      plugin.session.prepare(snapshotStatements.selectLatestMetadata).flatMap { ps =>
+        plugin.session.selectAll(
+          ps.bind(persistenceId, maxSnapshotsToKeep: JInt).setExecutionProfileName(snapshotSettings.readProfile)
+        )
+      }
+    }.flatMap(rows => deleteBefore(persistenceId, rows.lastOption))
   }
 
   /** @param oldest the oldest snapshot to keep */
@@ -200,6 +213,10 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
   /**
    * Delete all events from `tag_views` table related to to one single `persistenceId`.
    * Events in `messages` (journal) table are not deleted and snapshots are not deleted.
+   *
+   * This reads all events with the same tags since `events-by-tag.first-time-bucket`, with one query for every time bucket.
+   * By default that is in 2015, so it takes some minutes for every tag. Set it to the time of the first event. Tagged
+   * events before that are only deleted when they are still in the journal.
    */
   def deleteAllTaggedEvents(persistenceId: String): Future[Done] =
     deleteTaggedEvents(persistenceId, keepNumbers = false)
@@ -207,7 +224,13 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
   /** @param keepNumbers whether new events are numbered on. Queries drop them if they get numbers that have been used. */
   private def deleteTaggedEvents(persistenceId: String, keepNumbers: Boolean): Future[Done] =
     tagsOf(persistenceId).flatMap { all =>
-      all.foldLeft(FutureDone) { (previous, tag) =>
+      val ofJournal =
+        if (all.isEmpty) FutureDone
+        else
+          run(s"delete events of [$persistenceId] that are in the journal from the tag view", withTimeout = false) {
+            tags.deleteTaggedEventsOfJournal(persistenceId)
+          }
+      all.foldLeft(ofJournal) { (previous, tag) =>
         previous.flatMap { _ =>
           // This reads the whole tag, so the timeout for single operations doesn't make sense.
           run(s"delete events of [$persistenceId] with tag [$tag] from the tag view", withTimeout = false) {
@@ -217,9 +240,17 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
       }
     }
 
-  /** There are no tags if events by tag are switched off, and the tables for them don't exist. */
+  /**
+   * The tags whose progress has been saved, and those of the events in the journal. Usually that is the same, but not when
+   * the node has stopped at the wrong moment.
+   *
+   * There are no tags if events by tag are switched off, and the tables for them don't exist.
+   */
   private def tagsOf(persistenceId: String): Future[Set[String]] =
-    tags.tagsForPersistenceId(persistenceId).recover {
+    (for {
+      saved     <- inTime(tags.tagsForPersistenceId(persistenceId))
+      ofJournal <- tags.taggedEvents(persistenceId).runFold(Set.empty[String])(_ ++ _._2)
+    } yield saved ++ ofJournal).recover {
       case MissingTable() if !plugin.settings.eventsByTagSettings.eventsByTagEnabled => Set.empty
     }
 
@@ -260,16 +291,20 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
 
   /**
    * Delete everything related to one single `persistenceId`. All events,  tagged events, and
-   * snapshots are deleted.
-   *
-   * Wait about a minute after the persistent actor has stopped. Until then the journal can still write a row for it to
-   * the tag_scanning table (see `scanning-flush-interval`). That does no harm, but nobody deletes it.
+   * snapshots are deleted. See `deleteAllTaggedEvents` for how long that takes.
    */
   def deleteAll(persistenceId: String, neverUsePersistenceIdAgain: Boolean): Future[Done] =
     for {
-      _ <- deleteAllEvents(persistenceId, neverUsePersistenceIdAgain)
-      _ <- deleteAllSnapshots(persistenceId)
+      _ <- events.checkSupported()
+      // The events come last. When this is repeated after a failure, they still tell which tags there are, and the
+      // persistence id is still in the list of all persistence ids.
       _ <- deleteTaggedEvents(persistenceId, keepNumbers = !neverUsePersistenceIdAgain)
+      _ <- deleteAllSnapshots(persistenceId).recover { case MissingTable() | MissingKeyspace() =>
+             // An application that only uses the journal
+             log.warning("There is no table for snapshots, so there are none of [{}] to delete.", persistenceId)
+             Done
+           }
+      _ <- deleteAllEvents(persistenceId, neverUsePersistenceIdAgain)
     } yield Done
 
   /**
@@ -286,8 +321,10 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
     if (dryRun) {
       log.info("dry run: {}", description)
       FutureDone
-    } else if (withTimeout) timeout(operationTimeout, system.scheduler)(operation)
+    } else if (withTimeout) inTime(operation)
     else operation
+
+  private def inTime[T](operation: => Future[T]): Future[T] = timeout(operationTimeout, system.scheduler)(operation)
 
   private def foreach(persistenceIds: Seq[String], name: String)(operation: String => Future[Done]): Future[Done] = {
     val size = persistenceIds.size
@@ -295,13 +332,14 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
     val result = persistenceIds.zipWithIndex.foldLeft(FutureDone) { case (previous, (pid, index)) =>
       previous.flatMap { _ =>
         if (index > 0 && index % logProgressEvery == 0) log.info("Cleanup {} [{}] of [{}].", name, index, size)
-        operation(pid)
+        val done = Future.delegate(operation(pid))
+        done.failed.foreach { e =>
+          log.error(e, "Cleanup {} failed for [{}], after [{}] of [{}] persistenceId.", name, pid, index, size)
+        }
+        done
       }
     }
-    result.onComplete {
-      case Success(_) => log.info("Cleanup completed {} of [{}] persistenceId.", name, size)
-      case Failure(e) => log.error(e, "Cleanup {} failed.", name)
-    }
+    result.foreach(_ => log.info("Cleanup completed {} of [{}] persistenceId.", name, size))
     result
   }
 }

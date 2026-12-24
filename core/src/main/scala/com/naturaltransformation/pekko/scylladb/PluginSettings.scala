@@ -11,7 +11,7 @@
 
 package com.naturaltransformation.pekko.scylladb
 
-import com.typesafe.config.Config
+import com.typesafe.config.{Config, ConfigValueFactory}
 
 import com.naturaltransformation.pekko.scylladb.healthcheck.HealthCheckSettings
 import com.naturaltransformation.pekko.scylladb.journal.JournalSettings
@@ -42,4 +42,17 @@ private[scylladb] object PluginSettings {
 
   def apply(system: ActorSystem, config: Config): PluginSettings =
     new PluginSettings(system, config)
+
+  /**
+   * INTERNAL API: the configuration of a tool of the given plugin.
+   *
+   * The configuration of a second plugin is a copy of the first one, and the `plugin-location` in the copy is still that
+   * of the first one. With that the tool would delete the events of the wrong plugin. So set the right one.
+   *
+   * @param tool name of the section
+   */
+  private[scylladb] def toolConfig(system: ActorSystem, configPath: String, tool: String): Config =
+    system.settings.config
+      .getConfig(s"$configPath.$tool")
+      .withValue("plugin-location", ConfigValueFactory.fromAnyRef(configPath))
 }

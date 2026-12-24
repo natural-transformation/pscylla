@@ -125,7 +125,8 @@ class CleanupTaggedEventsSpec
         stateOf(entity) shouldBe TestEntity.State(Nil, replayed = 0, lastSequenceNr = 5)
         persist(entity, tagged(6, 6, tag1): _*)
       }
-      taggedEvents(pid, tag1) shouldBe List(6 -> 1)
+      // Queries that are running would drop an event with a number that they have seen before.
+      taggedEvents(pid, tag1) shouldBe List(6 -> 4)
       currentEventsOfTag(tag1) shouldBe List("e-6")
     }
   }

@@ -42,11 +42,12 @@ class CleanupFailureSpec
 
   "Cleanup" must {
 
-    "stop at the first persistence id that fails" in {
+    "stop at the first persistence id that fails, and tell how far it is" in {
       val (first, last) = (newSnapshot(), newSnapshot())
       // ScyllaDB refuses an empty partition key.
-      val pids = List(first, "", last)
-      EventFilter.error(message = "Cleanup deleteAllSnapshots failed.", occurrences = 1).intercept {
+      val pids    = List(first, "", last)
+      val message = "Cleanup deleteAllSnapshots failed for [], after [1] of [3] persistenceId."
+      EventFilter.error(message = message, occurrences = 1).intercept {
         val failure = newCleanup().deleteAllSnapshots(pids).failed.futureValue
         failure.getMessage should include("Key may not be empty")
       }

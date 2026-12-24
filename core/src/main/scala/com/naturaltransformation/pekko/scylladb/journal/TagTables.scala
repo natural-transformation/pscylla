@@ -137,15 +137,10 @@ private[scylladb] final class TagTables(
       .flatMapConcat(ps => session.select(ps.bind().setExecutionProfileName(readProfile)))
       .map(_.getString("tag"))
 
-  def deleteEvent(
-    tag: Tag,
-    bucket: TimeBucket,
-    offset: UUID,
-    persistenceId: PersistenceId,
-    tagPidSequenceNr: TagPidSequenceNr
-  ): Future[Done] =
+  /** Deletes an event, with all numbers that it has. It has more than one when it was written again by mistake. */
+  def deleteEvent(tag: Tag, offset: UUID, persistenceId: PersistenceId): Future[Done] =
     deleteTagView.futureResult().flatMap { ps =>
-      execute(ps.bind(tag, bucket.key: JLong, offset, persistenceId, tagPidSequenceNr: JLong))
+      execute(ps.bind(tag, TimeBucket(offset, settings.bucketSize).key: JLong, offset, persistenceId))
     }
 
   def deleteProgress(tag: Tag, persistenceId: PersistenceId): Future[Done] =

@@ -32,7 +32,8 @@ import org.apache.pekko.{Done, NotUsed}
  *
  * All methods are non-blocking. The connection is opened on first use. If that fails, the next use tries again.
  *
- * Get an instance from the [[ScyllaSessionRegistry]].
+ * Get an instance from the read journal: `queries.session`. It has the connection that the plugin uses, and it is closed
+ * when the actor system ends.
  *
  * @param connect opens the driver session, and prepares it for use, for example by creating tables
  */
@@ -110,11 +111,12 @@ final class ScyllaSession private[scylladb] (connect: () => Future[CqlSession])(
     bind(stmt, bindValues).flatMap(b => selectOne(b))
 
   /**
-   * Closes the underlying session, if it was opened.
+   * INTERNAL API: closes the underlying session, if it was opened. The journal, the snapshot store and the queries can't
+   * work after that.
    *
    * @param executionContext when used after actor system termination, a different execution context must be provided
    */
-  def close(executionContext: ExecutionContext): Future[Done] =
+  private[scylladb] def close(executionContext: ExecutionContext): Future[Done] =
     connection.current.fold(FutureDone) { connecting =>
       connecting.transformWith {
         case Success(session) => session.closeAsync().asScala.map(_ => Done)(executionContext)
