@@ -97,7 +97,7 @@ private[scylladb] final class EventsByPersistenceIdStage(
 
       private var expectedSeqNr                 = 0L // initialized when deletedTo is known
       private var partition                     = 0L // where the last event was, or where the first one is expected
-      private var count                         = 0L
+      private var count                         = 0L // how many sequence numbers have been emitted
       private var missing: Option[MissingSeqNr] = None
       private var state: QueryState             = Idle
 
@@ -147,15 +147,14 @@ private[scylladb] final class EventsByPersistenceIdStage(
 
       /** Goes on with the current page, until downstream has an event or a new query has been started. */
       @tailrec private def continue(): Unit = state match {
-        case _: ReadingPage if count >= max => completeStage()
-        // Not before the end of the result. The last sequence number can have been used several times, see emit.
-        case ReadingPage(page, _, _) if isExhausted(page) && reachedEnd    => completeStage()
         case ReadingPage(page, purpose, rowsSeen) if isExhausted(page)     => queryFinished(purpose, rowsSeen)
         case ReadingPage(page, purpose, rowsSeen) if page.remaining() == 0 => fetchNextPage(page, purpose, rowsSeen)
         case ReadingPage(page, _, _) if isAvailable(out)                   =>
           val row        = page.one()
           val sequenceNr = row.getLong("sequence_nr")
-          if (sequenceNr > expectedSeqNr && settings.gapFreeSequenceNumbers) startMissingEventSearch(sequenceNr)
+          // An event with the same sequence number as the last one still belongs to it, see emit.
+          if (sequenceNr >= expectedSeqNr && reachedEnd) completeStage()
+          else if (sequenceNr > expectedSeqNr && settings.gapFreeSequenceNumbers) startMissingEventSearch(sequenceNr)
           else {
             emit(row, sequenceNr)
             // Not for more events, but to be ahead of the next pull when this page or query is finished.
@@ -173,18 +172,22 @@ private[scylladb] final class EventsByPersistenceIdStage(
       private def emit(row: Row, sequenceNr: Long): Unit = {
         // There can be several events with the same sequence number, when two actors with the same persistence id were
         // running. Emit them all. The replay filter of Pekko decides what to do with them.
+        // Another reason is a write that arrives long after it has failed, for example because a node of ScyllaDB was
+        // hanging. The persistent actor has started again by then, and has used the sequence number for another event.
+        // The replay filter must get both, or else it can't drop the wrong one. So count them as one event.
+        if (sequenceNr >= expectedSeqNr) count += 1
         expectedSeqNr = sequenceNr + 1
         partition = row.getLong("partition_nr")
-        count += 1
         push(out, row)
         if (missing.isDefined) {
           log.debug("[{}] Found missing seqNr [{}]", persistenceId, sequenceNr)
           missing = None
-          if (reachedEnd) completeStage() else query(SamePartition)
         }
       }
 
       private def queryFinished(purpose: Purpose, rowsSeen: Boolean): Unit = purpose match {
+        case _ if reachedEnd                                                       => completeStage()
+        case MissingEvent(_) if missing.isEmpty                                    => query(SamePartition) // it has been found
         case MissingEvent(pnr) if pnr == partitionNr(expectedSeqNr, partitionSize) =>
           // The event can also be in the partition after its own.
           query(MissingEvent(pnr + 1))
