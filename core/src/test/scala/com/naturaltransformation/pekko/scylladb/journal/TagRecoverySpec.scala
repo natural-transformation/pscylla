@@ -66,7 +66,8 @@ class TagRecoverySpec
 
   /** A node that uses these tables. */
   private class Node(db: FakeTagTables) {
-    private val session       = new ScyllaSession(() => scala.concurrent.Future.successful(db.driver.session))(system, dispatcher)
+    private val session =
+      new ScyllaSession(() => scala.concurrent.Future.successful(db.driver.session))(system, dispatcher)
     private val tables        = new TagTables(session, statements, "w", "r")
     private val events        = new PersistenceIdEvents(session, statements, settings, "r")
     private val serialization =
@@ -91,7 +92,8 @@ class TagRecoverySpec
       new Node(db).recover(2500).futureValue shouldBe Done
       db.tagViews shouldBe numbered("red", 1L to 2500L)
       db.scannedTo shouldBe Some(2000)
-      val writes = db.driver.statements.map(_.cql).filter(Set(statements.insertTagProgress, statements.insertTagScanning))
+      val writes =
+        db.driver.statements.map(_.cql).filter(Set(statements.insertTagProgress, statements.insertTagScanning))
       writes.indexOf(statements.insertTagScanning) should be > writes.indexOf(statements.insertTagProgress)
     }
 
@@ -143,7 +145,8 @@ class TagRecoverySpec
       node.recover(0).futureValue shouldBe Done
       (1L to 5L).foreach(node.write(_, red))
       eventuallyProgress(db, "red" -> (5L, 5L))
-      val timestamps = db.driver.requests.filter(_.statements.exists(_.cql == statements.insertTagProgress)).map(_.timestamp)
+      val timestamps =
+        db.driver.requests.filter(_.statements.exists(_.cql == statements.insertTagProgress)).map(_.timestamp)
       timestamps.flatten should have size 5
       timestamps shouldBe sorted
       timestamps.distinct should have size 5

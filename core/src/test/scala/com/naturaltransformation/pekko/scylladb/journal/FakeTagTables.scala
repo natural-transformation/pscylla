@@ -71,7 +71,8 @@ class FakeTagTables(statements: JournalStatements, tags: Seq[Set[Tag]]) {
 
   private def execute(statement: FakeStatement): Seq[Row] = (statement.cql, statement.values) match {
     case (cql, List("p", partition: Long, from: Long, to: Long)) if cql == statements.selectMessages =>
-      if (partition > 0) Nil else messages.filter { row => row.getLong("sequence_nr") >= from }.takeWhile(_.getLong("sequence_nr") <= to)
+      if (partition > 0) Nil
+      else messages.filter(row => row.getLong("sequence_nr") >= from).takeWhile(_.getLong("sequence_nr") <= to)
 
     case (cql, _) if cql == statements.selectDeletedTo => Nil
 
@@ -93,7 +94,8 @@ class FakeTagTables(statements: JournalStatements, tags: Seq[Set[Tag]]) {
 
     case (cql, _) if cql == statements.insertTagView =>
       val key = (statement.columns("tag_name").toString, statement.columns("tag_pid_sequence_nr").asInstanceOf[Long])
-      tagViews = tagViews.updated(key, tagViews.getOrElse(key, Set.empty) + statement.columns("sequence_nr").asInstanceOf[Long])
+      tagViews =
+        tagViews.updated(key, tagViews.getOrElse(key, Set.empty) + statement.columns("sequence_nr").asInstanceOf[Long])
       Nil
 
     case other => throw new UnsupportedOperationException(other.toString)

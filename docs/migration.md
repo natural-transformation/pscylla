@@ -25,10 +25,16 @@ meaning, and the way events are spread over partitions are the same.
 Existing keyspaces and tables stay as they are. New defaults for replication and compaction are only used when the plugin
 creates a keyspace or table.
 
+Snapshots are now read and written with a quorum, like events. If your snapshot keyspace has only one or two replicas, then
+all of them must be up.
+
+[differences.md](differences.md) lists everything that works differently.
+
 ## Not supported
 
 - Tables from before version 1.0 of Akka Persistence Cassandra. Migrate them with the old plugin first. Events in the
   `message` column, tags in the columns `tag1` to `tag3`, and snapshots in the `snapshot` column are not read.
 - Tables without the columns `meta_ser_id`, `meta_ser_manifest` and `meta`. Add them with `ALTER TABLE` if they are missing.
-- The settings `compatibility.cosmosdb`, `meta-in-events-by-tag-view` and `query.max-buffer-size`.
+- The settings `compatibility.cosmosdb`, `meta-in-events-by-tag-view`, `query.max-buffer-size` and
+  `journal.max-concurrent-deletes`.
 - Apache Cassandra. Some statements only work on ScyllaDB.

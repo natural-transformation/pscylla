@@ -257,6 +257,9 @@ final class Cleanup(systemProvider: ClassicActorSystemProvider, settings: Cleanu
   /**
    * Delete everything related to one single `persistenceId`. All events,  tagged events, and
    * snapshots are deleted.
+   *
+   * Wait about a minute after the persistent actor has stopped. Until then the journal can still write a row for it to
+   * the tag_scanning table (see `scanning-flush-interval`). That does no harm, but nobody deletes it.
    */
   def deleteAll(persistenceId: String, neverUsePersistenceIdAgain: Boolean): Future[Done] =
     for {

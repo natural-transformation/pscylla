@@ -80,6 +80,24 @@ journal. When a node stops in between, the event is added when the persistent ac
 
 ## Running on ScyllaDB
 
+**Consistency.** All reads and writes need a quorum, also those of snapshots. So use three replicas, and one node may be
+down. With several data centers, `LOCAL_QUORUM` is faster. It is safe as long as each persistent actor only runs in one of
+them:
+
+```hocon
+datastax-java-driver.profiles {
+  pekko-persistence-scylladb-profile.basic.request.consistency = LOCAL_QUORUM
+  pekko-persistence-scylladb-snapshot-profile.basic.request.consistency = LOCAL_QUORUM
+}
+```
+
+**Hanging nodes.** When a node doesn't answer within 500 ms, the driver also asks another one. You can change this in the
+same profiles (`advanced.speculative-execution-policy`). The delay should be longer than normal requests take.
+
+**Failures.** Pekko has a circuit breaker for each plugin. After 10 failed requests the journal refuses everything for 30
+seconds, and after 5 the snapshot store does so for 60 seconds. Persistent actors stop when a write fails, so start them
+with a [backoff supervisor](https://pekko.apache.org/docs/pekko/current/persistence.html), or use Cluster Sharding.
+
 **Tablets.** Keyspaces use `NetworkTopologyStrategy`, the only strategy that works with tablets. `SimpleStrategy` is still
 possible, and then the plugin turns tablets off for that keyspace.
 
@@ -117,6 +135,9 @@ pekko.management.health-checks.readiness-checks {
   scylladb = "com.naturaltransformation.pekko.scylladb.healthcheck.ScyllaHealthCheck"
 }
 ```
+
+The first check opens the connection to the database, and creates the tables if that is enabled. It fails when that takes
+longer than `pekko.persistence.scylladb.healthcheck.timeout` (500 ms). The next one works.
 
 ## Coming from Pekko Persistence Cassandra
 

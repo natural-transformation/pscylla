@@ -16,6 +16,7 @@
 
 package com.naturaltransformation.pekko.scylladb.cluster
 
+import scala.concurrent.duration._
 import scala.jdk.CollectionConverters._
 
 import com.datastax.oss.driver.api.core.cql.SimpleStatement
@@ -81,9 +82,13 @@ class ClusterSpec extends ClusterFixture {
   }
 
   /** Waits until every persistent actor has stored more events. */
-  private def awaitProgress(entities: Seq[BusyEntity], events: Int = 20): Unit = {
+  private def awaitProgress(
+    entities: Seq[BusyEntity],
+    events: Int = 20,
+    within: FiniteDuration = patienceConfig.timeout
+  ): Unit = {
     val before = entities.map(_.acknowledged.size)
-    eventually(entities.zip(before).foreach { case (entity, count) =>
+    eventually(timeout(within))(entities.zip(before).foreach { case (entity, count) =>
       withClue(s"[${entity.pid}] ")(entity.acknowledged.size should be >= count + events)
     })
   }
@@ -182,9 +187,24 @@ class ClusterSpec extends ClusterFixture {
       }
     }
 
-    "go on when a node hangs" in {
-      // The driver doesn't notice this for a while, and its requests get no answer. Then the journal fails, and the
-      // persistent actors have to start again. With the default timeouts all of that takes more than a minute.
+    "not have to wait for a node that hangs" in {
+      whileWriting { entities =>
+        val node = cluster.nodes.last
+        node.freeze()
+        // The driver doesn't notice this for a while, and a third of its requests get no answer. It sends those to another
+        // node after a moment. Otherwise the persistent actors would have to wait for the timeout, which is 30 seconds here.
+        // They are slower than usual, because all of them use the same tag. The events of a tag are written in batches, one
+        // after the other.
+        try awaitProgress(entities, events = 8, within = 25.seconds)
+        finally node.unfreeze()
+        awaitConnected()
+        awaitProgress(entities)
+      }
+    }
+
+    "go on when requests to a node that hangs fail" in {
+      // Without a second request to another node the journal fails, and the persistent actors have to start again. With the
+      // default timeouts all of that takes more than a minute.
       val application = newSystem("""
         pekko.persistence.scylladb {
           journal.circuit-breaker { call-timeout = 3s, reset-timeout = 3s }
@@ -193,6 +213,8 @@ class ClusterSpec extends ClusterFixture {
         datastax-java-driver {
           basic.request.timeout = 4s
           advanced.heartbeat { interval = 10s, timeout = 5s }
+          profiles.pekko-persistence-scylladb-profile.advanced.speculative-execution-policy.class =
+            NoSpeculativeExecutionPolicy
         }
       """)
       try {

@@ -196,6 +196,8 @@ class CqlSessionProviderSpec
       journal.foreach { name =>
         driver.getProfile(name).getString(DefaultDriverOption.REQUEST_CONSISTENCY) shouldBe "QUORUM"
         driver.getProfile(name).getBoolean(DefaultDriverOption.REQUEST_DEFAULT_IDEMPOTENCE) shouldBe true
+        // One node that hangs must not stop everything.
+        driver.getProfile(name).getInt(DefaultDriverOption.SPECULATIVE_EXECUTION_MAX) shouldBe 2
       }
       List(settings.snapshotSettings.readProfile, settings.snapshotSettings.writeProfile).foreach { name =>
         driver.getProfile(name).getString(DefaultDriverOption.REQUEST_CONSISTENCY) shouldBe "QUORUM"

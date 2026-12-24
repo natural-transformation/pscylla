@@ -40,10 +40,15 @@ import org.scalatest.wordspec.AnyWordSpecLike
 
 /** The queries of the tag_views table when the database fails now and then. */
 class TagViewsSpec
-    extends TestKit(ActorSystem("TagViewsSpec", ConfigFactory.parseString("""
+    extends TestKit(
+      ActorSystem(
+        "TagViewsSpec",
+        ConfigFactory.parseString("""
       pekko.loglevel = OFF
       pekko.persistence.scylladb.events-by-tag.retries { attempts = 3, min-backoff = 1ms, max-backoff = 10ms }
-    """)))
+    """)
+      )
+    )
     with AnyWordSpecLike
     with Matchers
     with ScalaFutures
@@ -96,7 +101,8 @@ class TagViewsSpec
   "The next page of a query" must {
 
     "be read again after a failure, without reading the first one again" in {
-      val db     = new Database(failures = 0, FakeDb.failingPages(rows.take(1), DatabaseFailure, failures = 2, rows.drop(1)))
+      val db =
+        new Database(failures = 0, FakeDb.failingPages(rows.take(1), DatabaseFailure, failures = 2, rows.drop(1)))
       val first  = firstPage(db).futureValue
       val second = db.tagViews.nextPage("red", first).futureValue
       second.one().getString("persistence_id") shouldBe "p2"
