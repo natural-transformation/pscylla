@@ -62,7 +62,7 @@ final class FakeTagViews(bucketSize: BucketSize, cut: Seq[Row] => List[Seq[Row]]
   private var actions       = Map.empty[Int, () => Unit]
   private var failures      = Map.empty[Failing, Throwable]
 
-  def add(events: FakeTaggedEvent*): Unit = synchronized { stored ++= events }
+  def add(events: FakeTaggedEvent*): Unit = synchronized(stored ++= events)
 
   /** The queries for events until now, to see where a stage has looked. */
   def queries: Vector[Query] = synchronized(asked)
@@ -75,10 +75,10 @@ final class FakeTagViews(bucketSize: BucketSize, cut: Seq[Row] => List[Seq[Row]]
    *
    * @param number number of the query, starting with 1
    */
-  def afterQuery(number: Int)(action: => Unit): Unit = synchronized { actions += number -> (() => action) }
+  def afterQuery(number: Int)(action: => Unit): Unit = synchronized(actions += number -> (() => action))
 
   /** Lets the next request of this kind fail. */
-  def failNext(kind: Failing, reason: Throwable): Unit = synchronized { failures += kind -> reason }
+  def failNext(kind: Failing, reason: Throwable): Unit = synchronized(failures += kind -> reason)
 
   override def events(tag: Tag, bucket: TimeBucket, from: UUID, to: UUID): Future[AsyncResultSet] = synchronized {
     val rows = stored

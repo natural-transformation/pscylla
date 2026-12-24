@@ -33,11 +33,11 @@ import org.apache.pekko.stream.testkit.TestSubscriber
 import org.apache.pekko.stream.testkit.scaladsl.TestSink
 import org.apache.pekko.testkit.TestKit
 
-import org.scalatest.BeforeAndAfterAll
 import org.scalatest.concurrent.Eventually
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{Millis, Seconds, Span}
 import org.scalatest.wordspec.AnyWordSpecLike
+import org.scalatest.{BeforeAndAfterAll, Outcome}
 
 /**
  * Base class of the tests of [[EventsByTagStage]], which use a [[FakeTagViews]].
@@ -127,6 +127,21 @@ abstract class EventsByTagFixture(name: String)
   def probe(source: Source[Event, NotUsed], demand: Long = 1000): TestSubscriber.Probe[Event] = {
     val events = source.runWith(TestSink[Event]())
     if (demand > 0) events.request(demand) else events
+  }
+}
+
+/**
+ * For tests with events in the current time bucket. A query treats that bucket in another way than those of the past, so
+ * the next one must not start during a test.
+ */
+trait SameDayForWholeTest extends EventsByTagFixture {
+
+  override val bucketSize: BucketSize = Day
+
+  override def withFixture(test: NoArgTest): Outcome = {
+    def today = bucketsAgo(0) + 60000 to bucketsAgo(-1) - 120000
+    awaitCond(today.contains(currentTime()), max = 5.minutes, interval = 1.second, "It is still midnight.")
+    super.withFixture(test)
   }
 }
 

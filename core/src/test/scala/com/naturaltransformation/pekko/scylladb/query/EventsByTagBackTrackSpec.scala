@@ -1,0 +1,210 @@
+/*
+ * Copyright 2026 Natural Transformation BV
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.naturaltransformation.pekko.scylladb.query
+
+import java.util.UUID
+
+import scala.concurrent.duration._
+
+import com.datastax.oss.driver.api.core.uuid.Uuids
+
+import com.naturaltransformation.pekko.scylladb.query.FakeTagViews.Failing
+
+import org.apache.pekko.NotUsed
+import org.apache.pekko.stream.scaladsl.Source
+
+/**
+ * Events that become visible after the query has passed their offsets. A back track finds them, also when no later event
+ * of the persistence id shows that they are missing.
+ */
+class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackSpec") with SameDayForWholeTest {
+
+  private val backTrack = "events-by-tag.back-track.interval = 20ms"
+
+  private type Query = (FakeTagViews, Option[UUID], String) => Source[Event, NotUsed]
+
+  private val queries: List[(String, Query)] = List(
+    "A query for current events" -> ((views, from, overrides) => current(views, from, overrides = overrides)),
+    "A live query"               -> ((views, from, overrides) => live(views, from, overrides = overrides))
+  )
+
+  /** Adds events, and waits until the query looks for them. */
+  private def addDelayed(views: FakeTagViews, events: FakeTaggedEvent*): Unit = {
+    val before = views.queries.size
+    views.add(events: _*)
+    eventually(views.queries.size should be > before)
+  }
+
+  // These queries wait for downstream, so they have not finished when the delayed events arrive.
+  for ((name, query) <- queries) name must {
+
+    // Pekko Persistence Cassandra continues at the current time after the search. All rows that it has read before, and
+    // that downstream has not asked for, are lost.
+    "deliver the rows that wait for a slow downstream when it finds a delayed event" in {
+      val views = newTable()
+      val time  = currentTime() - 10000
+      views.add((1 to 5).map(n => event("p", n, time + n * 1000)): _*)
+      val events = probe(query(views, None, backTrack), demand = 2).expectNext("p" -> 1L, "p" -> 2L)
+      addDelayed(views, event("q", 1, time + 1500))
+      events.request(1000).expectNext("q" -> 1L, "p" -> 3L, "p" -> 4L, "p" -> 5L)
+      views.queries.size should be < 1000
+      events.cancel()
+    }
+
+    // The query of Pekko Persistence Cassandra fails, because it doesn't find numbers 1 and 2.
+    "not require events before its offset when it finds a delayed event of an unknown persistence id" in {
+      val views = newTable()
+      val start = currentTime() - 10000
+      views.add((1 to 3).map(n => event("p", n, start + n * 1000)): _*)
+      views.add(event("q", 1, start - 2000), event("q", 2, start - 1000))
+      val overrides = s"$backTrack\n events-by-tag.gap-timeout = 1s"
+      val events    = probe(query(views, Some(Uuids.startOf(start)), overrides), demand = 2)
+      events.expectNext("p" -> 1L, "p" -> 2L)
+      addDelayed(views, event("q", 3, start + 500))
+      events.request(1000).expectNext("q" -> 3L, "p" -> 3L)
+      events.cancel()
+    }
+
+    "deliver delayed events in the order of their offsets, along with those that it has found before" in {
+      val views = newTable()
+      val time  = currentTime() - 10000
+      views.add(event("p", 1, time + 5000), event("p", 2, time + 6000))
+      val events = probe(query(views, None, backTrack), demand = 1).expectNext("p" -> 1L)
+      addDelayed(views, event("q", 1, time + 1000), event("q", 2, time + 3000))
+      events.request(1).expectNext("q" -> 1L)
+      // number 2 has been found too, and is waiting for downstream
+      addDelayed(views, event("r", 1, time + 2000), event("q", 3, time + 4000))
+      events.request(1000).expectNext("r" -> 1L, "q" -> 2L, "q" -> 3L, "p" -> 2L)
+      events.cancel()
+    }
+  }
+
+  "A back track" must {
+
+    "find events of known and new persistence ids" in {
+      val views = newTable()
+      val time  = currentTime() - 10000
+      views.add(event("p", 1, time), event("q", 1, time + 5000))
+      val events = probe(live(views, overrides = backTrack)).expectNext("p" -> 1L, "q" -> 1L)
+      views.add(event("p", 2, time + 1000))
+      events.expectNext("p" -> 2L)
+      views.add(event("r", 1, time + 2000))
+      events.expectNext("r" -> 1L)
+
+      // Everything goes on as usual after that.
+      views.add(event("p", 3, currentTime()), event("r", 2, currentTime() + 1))
+      events.expectNext("p" -> 3L, "r" -> 2L)
+      events.expectNoMessage(100.millis)
+      events.cancel()
+    }
+
+    "find events in the previous time bucket" in {
+      val views = newTable()
+      views.add(event("p", 1, bucketsAgo(1)), event("q", 1, currentTime() - 1000))
+      val events = probe(live(views, overrides = backTrack)).expectNext("p" -> 1L, "q" -> 1L)
+      views.add(event("p", 2, bucketsAgo(1, plus = 1.hour)), event("r", 1, bucketsAgo(1, plus = 2.hours)))
+      events.expectNextUnordered("p" -> 2L, "r" -> 1L)
+      events.cancel()
+    }
+
+    "wait for the events before a delayed one" in {
+      val views = newTable()
+      val time  = currentTime() - 10000
+      views.add(event("p", 1, time + 5000))
+      val events = probe(live(views, overrides = backTrack)).expectNext("p" -> 1L)
+      addDelayed(views, event("q", 3, time + 3000))
+      views.add(event("q", 1, time + 1000))
+      events.expectNoMessage(60.millis)
+      views.add(event("q", 2, time + 2000))
+      events.expectNext("q" -> 1L, "q" -> 2L, "q" -> 3L)
+      events.cancel()
+    }
+
+    "not look before the offset where the query has started" in {
+      val views = newTable()
+      val start = currentTime() - 10000
+      views.add(event("p", 1, start + 5000))
+      val events = probe(live(views, from = Some(Uuids.startOf(start)), overrides = backTrack)).expectNext("p" -> 1L)
+      views.add(event("q", 1, start - 1))
+      events.expectNoMessage(100.millis)
+      eventually(views.backTracks.size should be > 3)
+      views.backTracks.map { case (from, _) => Uuids.unixTimestamp(from) }.min shouldBe start
+      events.cancel()
+    }
+
+    "look further back once in a while" in {
+      val views = newTable()
+      val time  = currentTime() - 10000
+      views.add(event("p", 1, time + 9000))
+      // the long period is as long as possible
+      val overrides = s"""
+        $backTrack
+        events-by-tag.back-track {
+          period = 2s
+          long-interval = 500ms
+        }
+      """
+      val events = probe(live(views, overrides = overrides)).expectNext("p" -> 1L)
+      views.add(event("q", 1, time + 8000), event("r", 1, time + 1000))
+      events.expectNext("q" -> 1L, "r" -> 1L)
+      events.cancel()
+
+      val starts = views.backTracks.map { case (from, _) => Uuids.unixTimestamp(from) }
+      starts should contain(time + 7000)
+      starts should contain(bucketsAgo(1))
+    }
+
+    "be repeated when it fails, without a failure of the query" in {
+      val views = newTable()
+      val time  = currentTime() - 10000
+      views.add(event("p", 1, time + 5000))
+      val events = probe(live(views, overrides = backTrack)).expectNext("p" -> 1L)
+      views.failNext(Failing.BackTrack, new RuntimeException("no replicas"))
+      views.add(event("q", 1, time))
+      events.expectNext("q" -> 1L)
+      events.cancel()
+    }
+
+    "fail the query when there are too many events to look for" in {
+      val views = newTable()
+      val time  = currentTime() - 10000
+      views.add(event("p", 1, time + 5000))
+      val overrides = s"$backTrack\n events-by-tag.max-missing-to-search = 3"
+      val events    = probe(live(views, overrides = overrides)).expectNext("p" -> 1L)
+      views.add(event("q", 4, time + 4))
+      events.expectError().getMessage shouldBe s"4 missing tagged events for tag [$tag]. Failing without search"
+    }
+  }
+
+  "Persistence ids" must {
+
+    "be forgotten when they have no events for a while" in {
+      val views = newTable()
+      val time  = currentTime() - 10000
+      views.add(event("p", 1, time))
+      val overrides = "events-by-tag.cleanup-old-persistence-ids = 100ms"
+      val events    = probe(live(views, overrides = overrides)).expectNext("p" -> 1L)
+      events.expectNoMessage(300.millis)
+      // The query doesn't know any more that it has seen number 1, so it doesn't look for number 2.
+      eventually {
+        views.add(event("p", 3, currentTime()))
+        events.expectNext("p" -> 3L)
+      }
+      events.cancel()
+    }
+  }
+}

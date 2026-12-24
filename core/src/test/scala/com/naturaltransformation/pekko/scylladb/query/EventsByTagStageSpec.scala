@@ -43,7 +43,9 @@ class EventsByTagStageSpec extends EventsByTagFixture("EventsByTagStageSpec") wi
   private val journals: Gen[Seq[FakeTaggedEvent]] =
     Gen.choose(0, 4).flatMap(Gen.listOfN(_, Gen.listOf(times))).map { timesOfPids =>
       timesOfPids.zipWithIndex.flatMap { case (times, pid) =>
-        times.distinct.sorted.zip(LazyList.from(1)).map { case (time, n) => event(s"p$pid", n, time, counter = pid + 1) }
+        times.distinct.sorted.zip(LazyList.from(1)).map { case (time, n) =>
+          event(s"p$pid", n, time, counter = pid + 1)
+        }
       }
     }
 
@@ -73,7 +75,9 @@ class EventsByTagStageSpec extends EventsByTagFixture("EventsByTagStageSpec") wi
         val offset = events.find(e => Uuids.unixTimestamp(e.offset) == time).fold(Uuids.startOf(time))(_.offset)
         // Most persistence ids don't start with number 1 then. That must not make the query slow.
         val longScan = "events-by-tag.new-persistence-id-scan-timeout = 60s"
-        all(current(views, from = Some(offset), overrides = longScan)) shouldBe inOrder(events.filter(_.offset > offset))
+        all(current(views, from = Some(offset), overrides = longScan)) shouldBe inOrder(
+          events.filter(_.offset > offset)
+        )
       }
     }
 
