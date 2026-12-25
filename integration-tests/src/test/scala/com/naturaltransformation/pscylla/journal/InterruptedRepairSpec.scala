@@ -79,7 +79,9 @@ class InterruptedRepairSpec
       }
       // Now the next recovery doesn't look at the first events any more. So it must know how many there are.
       eventually(scannedTo(pid) shouldBe Some(20))
-      awaitTagProgress(pid, tag, 20)
+      // It can be more than 20, when the write that had to wait is faster than the news that the persistent actor has
+      // stopped. Those events count too then.
+      tagProgress(pid, tag).getOrElse(0L) should be >= 20L
 
       persistTagged(start(pid), Set(tag), "new-1", "new-2")
       currentEventsOfTag(tag) shouldBe (1L to 25L).map(textOf(pid, _)) ++ List("new-1", "new-2")

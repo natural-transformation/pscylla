@@ -67,10 +67,16 @@ trait StoredRows { this: ScyllaSpec =>
    * a tool that runs at the same moment would be confused.
    */
   def awaitTagProgress(pid: String, tag: String, sequenceNr: Long): Unit =
-    eventually {
-      cql(s"SELECT sequence_nr FROM $keyspace.tag_write_progress WHERE persistence_id = ? AND tag = ?", pid, tag)
-        .map(_.getLong("sequence_nr")) shouldBe List(sequenceNr)
-    }
+    eventually(tagProgress(pid, tag) shouldBe Some(sequenceNr))
+
+  /** The last event that is counted in the saved progress of a tag. None if there is no progress. */
+  def tagProgress(pid: String, tag: String): Option[Long] =
+    cql(
+      s"SELECT sequence_nr FROM $keyspace.tag_write_progress WHERE persistence_id = ? AND tag = ?",
+      pid,
+      tag
+    ).headOption
+      .map(_.getLong("sequence_nr"))
 
   /** Marks what must not be used any more. None if nothing has been deleted. */
   def deletedTo(pid: String): Option[Long] =
