@@ -123,16 +123,17 @@ private[pscylla] final class TagViews(
     )(() => query)
 
   override def lastPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] =
-    scan(tag, from, to)((position, known) => position.tagPidSequenceNr > known.tagPidSequenceNr)
+    scan(tag, from, to, withRetries = false)((position, known) => position.tagPidSequenceNr > known.tagPidSequenceNr)
 
   override def firstPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] =
-    scan(tag, from, to)((position, known) => position.tagPidSequenceNr < known.tagPidSequenceNr)
+    scan(tag, from, to, withRetries = true)((position, known) => position.tagPidSequenceNr < known.tagPidSequenceNr)
 
-  private def scan(tag: Tag, from: UUID, to: UUID)(
+  private def scan(tag: Tag, from: UUID, to: UUID, withRetries: Boolean)(
     isBetter: (TagPosition, TagPosition) => Boolean
   ): Future[Map[PersistenceId, TagPosition]] =
-    positions(tag, from, to).runFold(Map.empty[PersistenceId, TagPosition]) { case (best, (pid, position)) =>
-      if (best.get(pid).forall(isBetter(position, _))) best.updated(pid, position) else best
+    positions(tag, from, to, withRetries).runFold(Map.empty[PersistenceId, TagPosition]) {
+      case (best, (pid, position)) =>
+        if (best.get(pid).forall(isBetter(position, _))) best.updated(pid, position) else best
     }
 
   /**

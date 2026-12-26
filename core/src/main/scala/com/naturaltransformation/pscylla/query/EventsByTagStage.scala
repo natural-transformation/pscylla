@@ -141,7 +141,12 @@ private[pscylla] final class EventsByTagStage(
           else announced = announced || timerKey.isInstanceOf[TagNotification]
         case Cleanup =>
           settings.cleanUpPersistenceIds.foreach { age =>
-            known = known.withoutOlderThan(age, now(), query = Uuids.unixTimestamp(fromOffset))
+            val remaining = known.withoutOlderThan(age, now(), query = Uuids.unixTimestamp(fromOffset))
+            // With short retention a forgotten id can occur again in this bucket. Its old first number
+            // was already delivered, so scan from the new offset if the query encounters it again.
+            if (age.toMillis < settings.bucketSize.durationMillis && remaining.entries.size < known.entries.size)
+              firstInBucket = None
+            known = remaining
           }
         case BackTrack => backTrack()
         case other     => throw new IllegalStateException("Unexpected timerKey: " + other)

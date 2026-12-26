@@ -117,6 +117,13 @@ class TagViewsSpec
   }
 
   "The positions of persistence ids" must {
+    "retry a failed scan of first numbers like other pages of the query" in {
+      val db   = new Database(failures = 2, FakeDb.pages(Nil))
+      val from = Uuids.startOf(Uuids.unixTimestamp(offset))
+      db.tagViews.firstPositions("tag", from, offset).futureValue shouldBe empty
+      db.attempts shouldBe 3
+    }
+
     // The clocks of two nodes differ, so the event with the lowest number doesn't have the lowest offset. If a query took the
     // first one by offset, it would start after number 5 here, and drop that event as a duplicate.
     "be those with the lowest and the highest number, and not with the first and the last offset" in {
