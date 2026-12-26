@@ -155,6 +155,14 @@ final class UnreliableTables(statements: JournalStatements, bucketSize: BucketSi
   override def nextPage(tag: Tag, page: AsyncResultSet): Future[AsyncResultSet] =
     later(()).flatMap(_ => page.fetchNextPage().asScala)
 
+  override def firstPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] = later {
+    synchronized(tagViews).toSeq
+      .filter(row => row.offset > from && row.offset <= to)
+      .groupMapReduce(_.persistenceId)(row => TagPosition(row.number, row.offset)) { (one, other) =>
+        if (one.tagPidSequenceNr < other.tagPidSequenceNr) one else other
+      }
+  }
+
   override def lastPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] = later {
     synchronized(tagViews).toSeq
       .filter(row => row.offset > from && row.offset <= to)

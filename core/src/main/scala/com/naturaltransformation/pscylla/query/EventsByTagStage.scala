@@ -107,6 +107,9 @@ private[pscylla] final class EventsByTagStage(
       private var search: Option[MissingEventsSearch] = None
       private val planner                             = new SearchPlanner(start, settings)
 
+      // Only for queries that resume in the past. See checkFirstNumber.
+      private var firstInBucket: Option[Map[PersistenceId, TagPosition]] = None
+
       // Events have been announced when a query was in progress. That one may have read the database before they came.
       private var announced = false
 
@@ -161,14 +164,17 @@ private[pscylla] final class EventsByTagStage(
         readPage(reader.events(tag, currentBucket, fromOffset, toOffset))
       }
 
-      private def readPage(page: Future[AsyncResultSet]): Unit = {
+      private def readPage(page: Future[AsyncResultSet]): Unit =
+        readForQuery(page)(result => state = ReadingPage(result))
+
+      private def readForQuery[T](request: Future[T])(use: T => Unit): Unit = {
         state = InProgress(discard = false)
-        onResult(page) {
+        onResult(request) {
           case Success(result) =>
             state match {
               case InProgress(discard) if discard => search.foreach(continueSearch)
               case _                              =>
-                state = ReadingPage(result)
+                use(result)
                 deliver()
             }
           case Failure(e) =>
@@ -214,13 +220,39 @@ private[pscylla] final class EventsByTagStage(
           case Some(last) =>
             log.info("[{}] Missing event. Expected sequence nr: {}, actual: {}", tag, last.tagPidSequenceNr + 1, event)
             startSearch(planner.before(event, Some(last), query = fromOffset))
-          case None if event.tagPidSequenceNr == 1 || planner.mayBeFirst(currentBucket, known) => emit(event)
-          case None                                                                            =>
+          case None if event.tagPidSequenceNr == 1                                                          => emit(event)
+          case None if start.usingOffset && currentBucket.inPast && settings.offsetScanning > Duration.Zero =>
+            checkFirstNumber(event)
+          case None if planner.mayBeFirst(currentBucket, known) => emit(event)
+          case None                                             =>
             // This could either be that the events are before the offset, that the metadata has been dropped or that
             // they are delayed.
             log.debug("[{}] First event of persistence id doesn't have number 1. Looking for others. {}", tag, event)
             startSearch(planner.before(event, last = None, query = fromOffset))
         }
+
+      /**
+       * When a persistence id moves to a node whose clock is behind, number 8 can have a lower offset than number 7.
+       * If a query resumes at number 6 and accepts 8 as its first event, it drops 7 as a duplicate. TagEvents looks up
+       * the first numbers for the current bucket. For a query far behind, only look them up when needed, once per
+       * bucket, without waiting for new events.
+       */
+      private def checkFirstNumber(event: TagViewRow): Unit = firstInBucket match {
+        case None =>
+          val reading = state
+          readForQuery(reader.firstPositions(tag, fromOffset, Uuids.endOf(currentBucket.next().key - 1))) { positions =>
+            firstInBucket = Some(positions)
+            state = reading
+            checkFirstNumber(event)
+          }
+        case Some(positions) =>
+          positions.get(event.persistenceId) match {
+            case Some(first) if first.tagPidSequenceNr < event.tagPidSequenceNr =>
+              val previous = TagPosition(first.tagPidSequenceNr - 1, event.offset)
+              startSearch(planner.before(event, Some(previous), query = fromOffset))
+            case _ => emit(event)
+          }
+      }
 
       private def emit(event: TagViewRow): Unit = {
         verbose(s"Emitting $event")
@@ -234,6 +266,7 @@ private[pscylla] final class EventsByTagStage(
         search match {
           case Some(current)                                                   => searchFinishedBucket(current)
           case None if currentBucket.inPast && !currentBucket.within(toOffset) =>
+            firstInBucket = None
             fromOffset = Uuids.startOf(currentBucket.next().key)
             log.debug("[{}] Moving to next bucket: {}", tag, currentBucket)
             query()

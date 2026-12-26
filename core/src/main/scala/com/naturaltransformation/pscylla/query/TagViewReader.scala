@@ -75,6 +75,9 @@ private[pscylla] trait TagViewReader {
   /** The page after this one. There must be one. */
   def nextPage(tag: Tag, page: AsyncResultSet): Future[AsyncResultSet]
 
+  /** The lowest number of each persistence id, from `from` (exclusive) to `to` (inclusive). */
+  def firstPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]]
+
   /** The last position of each persistence id, with offsets from `from` (exclusive) to `to` (inclusive). */
   def lastPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]]
 }
@@ -122,8 +125,7 @@ private[pscylla] final class TagViews(
   override def lastPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] =
     scan(tag, from, to)((position, known) => position.tagPidSequenceNr > known.tagPidSequenceNr)
 
-  /** The first position of each persistence id, with offsets from `from` (exclusive) to `to` (inclusive). */
-  def firstPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] =
+  override def firstPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] =
     scan(tag, from, to)((position, known) => position.tagPidSequenceNr < known.tagPidSequenceNr)
 
   private def scan(tag: Tag, from: UUID, to: UUID)(

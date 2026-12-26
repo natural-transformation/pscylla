@@ -138,6 +138,39 @@ class EventsByTagNewPersistenceIdSpec
       all(current(views, from = Some(Uuids.startOf(bucketsAgo(3))), overrides = scanFor(60.seconds))) shouldBe
         List("q" -> 7, "q" -> 8, "q" -> 9)
     }
+
+    "keep the order of the numbers when a query resumes several buckets ago" in {
+      val views = newTable()
+      val start = bucketsAgo(4, plus = 1.hour)
+      val later = bucketsAgo(2, plus = 1.hour)
+      val saved = event("p", 6, start)
+      views.add(
+        saved,
+        event("p", 7, start + 200),
+        event("p", 8, start + 100),
+        event("q", 4, start + 300),
+        event("p", 9, later),
+        event("r", 3, later + 200),
+        event("r", 4, later + 100)
+      )
+      val overrides = s"${scanFor(100.millis)}\n events-by-tag.eventual-consistency-delay = 300ms"
+      all(current(views, from = Some(saved.offset), overrides = overrides)) shouldBe
+        List("p" -> 7, "p" -> 8, "q" -> 4, "p" -> 9, "r" -> 3, "r" -> 4)
+
+      // One scan per bucket with new persistence ids, starting after the last event already seen.
+      views.firstPositionScans shouldBe Vector(
+        saved.offset                -> Uuids.endOf(bucketsAgo(3) - 1),
+        event("p", 9, later).offset -> Uuids.endOf(bucketsAgo(1) - 1)
+      )
+    }
+
+    "skip the lookup in old buckets when offset scanning is disabled" in {
+      val views = newTable()
+      views.add(event("p", 7, bucketsAgo(2)))
+      val overrides = "events-by-tag.offset-scanning-period = 0s"
+      all(current(views, from = Some(Uuids.startOf(bucketsAgo(3))), overrides = overrides)) shouldBe List("p" -> 7)
+      views.firstPositionScans shouldBe empty
+    }
   }
 
   "A persistence id with many events before the offset of a query" must {
