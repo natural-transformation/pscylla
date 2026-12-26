@@ -52,6 +52,13 @@ abstract class EventsByTagRandomDelays(name: String, scanForNewPersistenceIds: S
     }
   """
 
+  // The gap at midnight can move a timestamp across the next boundary.
+  // Test each boundary against the time after the preceding adjustments.
+  protected def leaveSpace(time: Long, midnight: Long, offset: Long): Long = {
+    val afterMidnight = if (time >= midnight) time + 200 else time
+    if (afterMidnight >= offset - 100) afterMidnight + 200 else afterMidnight
+  }
+
   /** The events of up to five persistence ids. Some are visible when the query starts, and others arrive later. */
   private class Scenario {
     private val end = currentTime() - 1000
@@ -61,7 +68,7 @@ abstract class EventsByTagRandomDelays(name: String, scanForNewPersistenceIds: S
 
     // Offsets are not in the wrong order around these times. That would not work at midnight, because missing events are
     // not looked for in the next time bucket. And a query never sees events before the offset where it starts.
-    private val quietTimes = List(bucketsAgo(0), offset - 100)
+    private val midnight = bucketsAgo(0)
 
     val events: Seq[FakeTaggedEvent] =
       for {
@@ -69,7 +76,7 @@ abstract class EventsByTagRandomDelays(name: String, scanForNewPersistenceIds: S
         // the time between two events is often shorter than the difference of the clocks
         gaps            = List.fill(1 + Random.nextInt(8))(Random.nextInt(if (Random.nextBoolean()) 20 else 10000))
         first           = (if (Random.nextInt(3) == 0) bucketsAgo(0) - 5000 else offset - 20000) + Random.nextInt(1000)
-        times           = gaps.scanLeft(first)(_ + _).map(time => time + quietTimes.count(_ <= time) * 200)
+        times           = gaps.scanLeft(first)(_ + _).map(leaveSpace(_, midnight, offset))
         (time, number) <- times.filter(_ < end).zip(LazyList.from(1))
       } yield event(s"p$pid", number, time - Random.nextInt(clockDifference), counter = pid)
 
@@ -157,7 +164,16 @@ class EventsByTagRandomDelaysSpec
       "EventsByTagRandomDelaysSpec",
       scanForNewPersistenceIds = "60s",
       writtenInOrder = false
-    )
+    ) {
+  "The timestamp generator" must {
+    "keep the query offset clear of clock skew after moving events away from midnight" in {
+      val offset = 30000L
+      // Adding the midnight gap alone would put this just 20 ms after the offset.
+      // Moving the clock back 30 ms could then put the next event before the offset.
+      leaveSpace(offset - 180, midnight = 0L, offset = offset) - 30 should be > offset
+    }
+  }
+}
 
 /**
  * With the default, a query looks for the first event of a persistence id only once. That is enough, because a tag writer
