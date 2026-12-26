@@ -59,6 +59,7 @@ final class FakeTagViews(bucketSize: BucketSize, cut: Seq[Row] => List[Seq[Row]]
   // The stage and the test use different threads.
   private var stored        = Vector.empty[FakeTaggedEvent]
   private var asked         = Vector.empty[Query]
+  private var scans         = Vector.empty[(UUID, UUID)]
   private var backTrackings = Vector.empty[(UUID, UUID)]
   private var actions       = Map.empty[Int, () => Unit]
   private var slowQueries   = Map.empty[Int, Promise[Unit]]
@@ -68,6 +69,8 @@ final class FakeTagViews(bucketSize: BucketSize, cut: Seq[Row] => List[Seq[Row]]
 
   /** The queries for events until now, to see where a stage has looked. */
   def queries: Vector[Query] = synchronized(asked)
+
+  def firstPositionScans: Vector[(UUID, UUID)] = synchronized(scans)
 
   /** Where the stage has looked for events that it has missed (from and to). */
   def backTracks: Vector[(UUID, UUID)] = synchronized(backTrackings)
@@ -109,6 +112,17 @@ final class FakeTagViews(bucketSize: BucketSize, cut: Seq[Row] => List[Seq[Row]]
   }
 
   override def nextPage(tag: Tag, page: AsyncResultSet): Future[AsyncResultSet] = page.fetchNextPage().asScala
+
+  override def firstPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] = synchronized {
+    scans :+= (from -> to)
+    Future.successful(
+      stored
+        .filter(event => event.offset > from && event.offset <= to)
+        .groupMapReduce(_.persistenceId)(event => TagPosition(event.number, event.offset)) { (a, b) =>
+          if (a.tagPidSequenceNr < b.tagPidSequenceNr) a else b
+        }
+    )
+  }
 
   override def lastPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] = synchronized {
     backTrackings :+= (from -> to)

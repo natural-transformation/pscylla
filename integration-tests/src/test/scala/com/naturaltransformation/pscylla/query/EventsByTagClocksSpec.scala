@@ -81,6 +81,20 @@ class EventsByTagClocksSpec
   }
 
   "A query with an offset" must {
+    "keep both events when the clocks differed in a past time bucket" in {
+      val (p, tag) = (newPid(), newTag())
+      val start    = recently - 3.hours.toMillis
+      val saved    = offsetAt(start)
+      writeTagViews(
+        tag,
+        newEvent(p, 15, Set(tag), saved)                  -> 6,
+        newEvent(p, 17, Set(tag), offsetAt(start + 1000)) -> 7, // written by A
+        newEvent(p, 20, Set(tag), offsetAt(start + 500))  -> 8, // written by B
+        newEvent(p, 21, Set(tag), offsetAt(start + 2000)) -> 9
+      )
+      currentEnvelopes(tag, TimeBasedUUID(saved)).map(_.sequenceNr) shouldBe List(17, 20, 21)
+    }
+
     "deliver an event of A that has a higher offset than the next one of B" in {
       val (p, tag) = (newPid(), newTag())
       val now      = System.currentTimeMillis()

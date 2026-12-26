@@ -75,6 +75,9 @@ private[pscylla] trait TagViewReader {
   /** The page after this one. There must be one. */
   def nextPage(tag: Tag, page: AsyncResultSet): Future[AsyncResultSet]
 
+  /** The lowest number of each persistence id, from `from` (exclusive) to `to` (inclusive). */
+  def firstPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]]
+
   /** The last position of each persistence id, with offsets from `from` (exclusive) to `to` (inclusive). */
   def lastPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]]
 }
@@ -120,17 +123,17 @@ private[pscylla] final class TagViews(
     )(() => query)
 
   override def lastPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] =
-    scan(tag, from, to)((position, known) => position.tagPidSequenceNr > known.tagPidSequenceNr)
+    scan(tag, from, to, withRetries = false)((position, known) => position.tagPidSequenceNr > known.tagPidSequenceNr)
 
-  /** The first position of each persistence id, with offsets from `from` (exclusive) to `to` (inclusive). */
-  def firstPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] =
-    scan(tag, from, to)((position, known) => position.tagPidSequenceNr < known.tagPidSequenceNr)
+  override def firstPositions(tag: Tag, from: UUID, to: UUID): Future[Map[PersistenceId, TagPosition]] =
+    scan(tag, from, to, withRetries = true)((position, known) => position.tagPidSequenceNr < known.tagPidSequenceNr)
 
-  private def scan(tag: Tag, from: UUID, to: UUID)(
+  private def scan(tag: Tag, from: UUID, to: UUID, withRetries: Boolean)(
     isBetter: (TagPosition, TagPosition) => Boolean
   ): Future[Map[PersistenceId, TagPosition]] =
-    positions(tag, from, to).runFold(Map.empty[PersistenceId, TagPosition]) { case (best, (pid, position)) =>
-      if (best.get(pid).forall(isBetter(position, _))) best.updated(pid, position) else best
+    positions(tag, from, to, withRetries).runFold(Map.empty[PersistenceId, TagPosition]) {
+      case (best, (pid, position)) =>
+        if (best.get(pid).forall(isBetter(position, _))) best.updated(pid, position) else best
     }
 
   /**

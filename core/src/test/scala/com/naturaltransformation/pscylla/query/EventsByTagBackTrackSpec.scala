@@ -267,6 +267,18 @@ class EventsByTagBackTrackSpec extends EventsByTagFixture("EventsByTagBackTrackS
       events.cancel()
     }
 
+    "forget the first number from a past bucket as well" in {
+      val views = newTable()
+      val time  = bucketsAgo(3)
+      views.add(event("p", 7, time + 10), event("q", 1, time + 10000), event("p", 8, time + 10100))
+      val events = probe(live(views, from = Some(Uuids.startOf(time)), overrides = shortMemory), demand = 2)
+      events.expectNext("p" -> 7L, "q" -> 1L)
+      awaitCleanUp(views)
+      // The old first number (7) has already been delivered. Don't ask for it again.
+      events.request(1).expectNext("p" -> 8L)
+      events.cancel()
+    }
+
     "still get its delayed events" in {
       val views = newTable()
       val time  = currentTime()
